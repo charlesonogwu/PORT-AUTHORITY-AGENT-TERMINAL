@@ -21,7 +21,7 @@ Owners include `codex`, `claude`, `cursor`, `opencode`, and `gemini`; use `agent
 
 ## Saved login or new browser
 
-For an explicitly requested saved website login, call `find_saved_login` with the exact workspace and website first. With one match, open its exact immutable `laneId`. With zero matches, report that no saved login was found; with several, ask which account to use. Do not create a replacement profile for a saved login. Call `remember_login` only after the user explicitly confirms that the login worked.
+For an explicitly requested saved website login, call `find_saved_login` with the exact workspace and website first. It matches logins saved in that workspace and global ones saved from any workspace. With one match, open its exact immutable `laneId`. With zero matches, report that no saved login was found; with several, ask which account to use. Do not create a replacement profile for a saved login. Call `remember_login` only after the user explicitly confirms that the login worked; add `scope: "global"` only when the user wants that account reusable from every project.
 
 Otherwise call `open` with this task's owner, cwd, sessionId, and requested URL. Omit `browser` unless the user chose one. Use visible mode when the user needs to interact, and background/headless mode when appropriate for the task. Never use a personal browser profile.
 

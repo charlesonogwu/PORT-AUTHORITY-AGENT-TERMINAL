@@ -3,6 +3,7 @@
  * dependency surface zero — agents installing portpilot get a 1-MB binary,
  * not a 30-MB CLI framework.
  */
+import type { SavedLoginScope } from "../core/saved-logins.js";
 export interface ParsedArgs {
     command: string;
     positional: string[];
@@ -12,6 +13,12 @@ export declare function parseArgs(argv: string[]): ParsedArgs;
 export declare function flagString(args: ParsedArgs, name: string, fallback?: string): string | undefined;
 export declare function flagStrings(args: ParsedArgs, name: string): string[];
 export declare function flagBool(args: ParsedArgs, name: string, fallback?: boolean): boolean;
+/**
+ * Saved-login scope from `--global` and `--scope workspace|global`; undefined
+ * when neither is given. Throws on an invalid `--scope`, a `--global` that
+ * swallowed a value, or the two flags disagreeing.
+ */
+export declare function flagLoginScope(args: ParsedArgs): SavedLoginScope | undefined;
 export declare function flagInt(args: ParsedArgs, name: string): number | undefined;
 export declare function parsePortRange(spec: string | undefined): {
     start: number;

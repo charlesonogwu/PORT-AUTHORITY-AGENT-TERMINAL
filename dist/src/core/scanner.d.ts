@@ -48,6 +48,13 @@ export declare function parseUnixPsOutput(stdout: string): Map<number, {
     command?: string;
     commandLine?: string;
 }>;
+type UnixCommandRunner = (cmd: string, args: string[], opts?: {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+}) => Promise<ExecResult>;
+/** Exported with an injectable command runner so the lsof and ss branches can
+ * be tested on any OS. Callers use scanNative. */
+export declare function scanUnixNative(opts: ScanOptions, run?: UnixCommandRunner): Promise<PortObservation[]>;
 /** One running process, as the OS process list reports it. */
 export interface ProcessRecord {
     pid: number;

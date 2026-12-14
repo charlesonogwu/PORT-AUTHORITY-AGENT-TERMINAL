@@ -5,10 +5,14 @@ USAGE:
 
 COMMANDS:
   remember-login --lane-id <PPID> --website <hostname[:port]> --confirmed
-                  [--account-label "Work"] [--json]
+                  [--account-label "Work"] [--global | --scope workspace|global] [--json]
                                 Record only a user-confirmed website login
+                                --global: findable from every workspace, not only this lane's
   find-login --cwd <p> --website <hostname[:port]> [--account-label "Work"] [--json]
+                  [--global | --scope workspace|global]
                                 Lookup first, then open the exact returned PPID
+                                Matches logins saved in --cwd plus global ones.
+                                --global: global logins only; --cwd may be omitted.
                                 No match: stop. Ambiguous: ask. Never create a replacement.
                                 Local metadata is exposed to the requesting agent, contains no
                                 credentials, and does not prove current authentication.

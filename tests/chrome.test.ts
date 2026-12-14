@@ -1,8 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   evaluateChromeAttach,
   extractUserDataDir,
+  findBinaryOnPath,
+  resolveChromeBinary,
   isChromeProcess,
   buildLaunchPlan,
   modeLaunchArgs,
@@ -224,4 +229,53 @@ test("buildLaunchPlan visible mode is unchanged (no mode flags) — regression g
   assert.deepEqual(visible.args, omitted.args);
   assert.ok(!visible.args.some((a) => a.includes("--headless")));
   assert.ok(!visible.args.some((a) => a.includes("--window-position")));
+});
+
+const LINUX_CHROMES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"];
+
+test("findBinaryOnPath returns the first listed name that is executable in a PATH directory", () => {
+  const installed = new Set(["/usr/bin/chromium", "/snap/bin/microsoft-edge"]);
+  const probed: string[] = [];
+  const isExecutable = (file: string) => { probed.push(file); return installed.has(file); };
+  assert.equal(findBinaryOnPath(LINUX_CHROMES, "/usr/local/bin::/usr/bin:/snap/bin", isExecutable), "chromium");
+  // An empty PATH entry means "current directory" to a shell; it is never probed.
+  assert.ok(probed.every((file) => file.startsWith("/")), probed.join(","));
+  assert.equal(findBinaryOnPath(LINUX_CHROMES, "/opt/none", isExecutable), undefined);
+  assert.equal(findBinaryOnPath(LINUX_CHROMES, "", () => true), undefined);
+});
+
+test("findBinaryOnPath ignores directories and files that are not executable", { skip: process.platform === "win32" ? "POSIX file modes" : false }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pp-path-"));
+  try {
+    await mkdir(join(dir, "google-chrome"));
+    await writeFile(join(dir, "google-chrome-stable"), "#!/bin/sh\n", { mode: 0o644 });
+    await writeFile(join(dir, "chromium"), "#!/bin/sh\n", { mode: 0o755 });
+    assert.equal(findBinaryOnPath(LINUX_CHROMES, dir), "chromium");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("resolveChromeBinary on Linux uses the installed browser, else keeps the old default", () => {
+  const saved = { bin: process.env.PORTPILOT_CHROME_BIN, path: process.env.CHROME_PATH };
+  delete process.env.PORTPILOT_CHROME_BIN; delete process.env.CHROME_PATH;
+  const linux = (installed: string[]) => ({ platform: "linux" as const, findOnPath: (names: readonly string[]) => names.find((name) => installed.includes(name)) });
+  const neverProbed = { platform: "linux" as const, findOnPath: (): string => { throw new Error("PATH must not be probed"); } };
+  try {
+    assert.equal(resolveChromeBinary(undefined, linux(["chromium"])), "chromium");
+    assert.equal(resolveChromeBinary(undefined, linux(["chromium-browser", "google-chrome-stable"])), "google-chrome-stable");
+    assert.equal(resolveChromeBinary(undefined, linux([])), "google-chrome");
+    // An explicit binary and the env overrides still win, in that order, without touching PATH.
+    assert.equal(resolveChromeBinary("/opt/chromium/chrome", neverProbed), "/opt/chromium/chrome");
+    process.env.CHROME_PATH = "/opt/from-chrome-path";
+    assert.equal(resolveChromeBinary(undefined, neverProbed), "/opt/from-chrome-path");
+    process.env.PORTPILOT_CHROME_BIN = "/opt/from-portpilot-bin";
+    assert.equal(resolveChromeBinary(undefined, neverProbed), "/opt/from-portpilot-bin");
+    assert.equal(resolveChromeBinary("/usr/bin/chromium", neverProbed), "/usr/bin/chromium");
+    delete process.env.PORTPILOT_CHROME_BIN; delete process.env.CHROME_PATH;
+    // Windows keeps its fixed first candidate; PATH is a Linux-only probe.
+    assert.match(resolveChromeBinary(undefined, { ...neverProbed, platform: "win32" }), /chrome\.exe$/);
+  } finally {
+    for (const [key, value] of [["PORTPILOT_CHROME_BIN", saved.bin], ["CHROME_PATH", saved.path]] as const) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
 });

@@ -16,11 +16,11 @@ import { installShortcut, shortcutStatus, uninstallShortcut } from "./shortcut.j
 import { installMcpFor, type McpClient } from "./install-mcp.js";
 import { installAgentSkill, type AgentSkillClient } from "./install-skill.js";
 import { formatMissingDependencyMessage, isMissingDependencyError, missingDependencyName } from "./mcp-preflight.js";
-import { ParsedArgs, flagBool, flagString, flagStrings, parseArgs, parseDurationMs, parsePortRange } from "./args.js";
+import { ParsedArgs, flagBool, flagLoginScope, flagString, flagStrings, parseArgs, parseDurationMs, parsePortRange } from "./args.js";
 import { formatLanesTable, formatReserveBlock } from "./format.js";
 import { HELP } from "./help.js";
 import { launchPersistentBrowser } from "../supervisor/routing.js";
-import { rememberSavedLogin, findSavedLogins } from "../core/saved-logins.js";
+import { rememberSavedLogin, findSavedLogins, type SavedLoginScope } from "../core/saved-logins.js";
 
 interface CliContext {
   args: ParsedArgs;
@@ -93,6 +93,14 @@ async function cmdList(ctx: CliContext): Promise<void> {
   if (reconnect) ctx.stdout.write(`\nReopen exact profile: ${reconnect.command}\n`);
 }
 
+function loginScope(ctx: CliContext): SavedLoginScope | undefined {
+  try {
+    return flagLoginScope(ctx.args);
+  } catch (error) {
+    fail(ctx, (error as Error).message, 2);
+  }
+}
+
 async function cmdRememberLogin(ctx: CliContext): Promise<void> {
   const laneId = flagString(ctx.args, "lane-id");
   const website = flagString(ctx.args, "website");
@@ -100,7 +108,8 @@ async function cmdRememberLogin(ctx: CliContext): Promise<void> {
   if (!website?.trim()) fail(ctx, "missing required --website", 2);
   const confirmed = ctx.args.flags.confirmed === true || ctx.args.flags.confirmed === "true";
   if (!confirmed) fail(ctx, "--confirmed is required, only after the user confirms this website login", 2);
-  const lane = await rememberSavedLogin(laneId!, { website: website!, confirmed, accountLabel: flagString(ctx.args, "account-label") });
+  const scope = loginScope(ctx);
+  const lane = await rememberSavedLogin(laneId!, { website: website!, confirmed, accountLabel: flagString(ctx.args, "account-label"), scope });
   if (ctx.json) emit(ctx, { ok: true, lane });
   else ctx.stdout.write(`Remembered confirmed website login for PPID ${lane.id}. This does not prove current authentication.\n`);
 }
@@ -108,9 +117,10 @@ async function cmdRememberLogin(ctx: CliContext): Promise<void> {
 async function cmdFindLogin(ctx: CliContext): Promise<void> {
   const cwd = flagString(ctx.args, "cwd");
   const website = flagString(ctx.args, "website");
-  if (!cwd?.trim()) fail(ctx, "--cwd is required and must not be blank", 2);
+  const scope = loginScope(ctx);
+  if ("cwd" in ctx.args.flags ? !cwd?.trim() : scope !== "global") fail(ctx, "--cwd is required and must not be blank (omit it only with --global)", 2);
   if (!website?.trim()) fail(ctx, "missing required --website", 2);
-  const result = await findSavedLogins({ cwd: cwd!, website: website!, accountLabel: flagString(ctx.args, "account-label") });
+  const result = await findSavedLogins({ cwd, website: website!, accountLabel: flagString(ctx.args, "account-label"), scope });
   const error = result.lanes.length === 0
     ? "No saved login matches. Do not create a replacement profile."
     : result.lanes.length > 1 ? "Multiple saved logins match. Ask the user which PPID/account to use; do not create a replacement profile."

@@ -4,6 +4,8 @@
  * not a 30-MB CLI framework.
  */
 
+import type { SavedLoginScope } from "../core/saved-logins.js";
+
 export interface ParsedArgs {
   command: string;
   positional: string[];
@@ -71,6 +73,20 @@ export function flagBool(args: ParsedArgs, name: string, fallback = false): bool
   if (v === true) return true;
   if (typeof v === "string") return v !== "false" && v !== "0";
   return fallback;
+}
+
+/**
+ * Saved-login scope from `--global` and `--scope workspace|global`; undefined
+ * when neither is given. Throws on an invalid `--scope`, a `--global` that
+ * swallowed a value, or the two flags disagreeing.
+ */
+export function flagLoginScope(args: ParsedArgs): SavedLoginScope | undefined {
+  const scope = args.flags.scope;
+  if (scope !== undefined && scope !== "workspace" && scope !== "global") throw new Error("--scope must be workspace or global");
+  const globalFlag = args.flags.global;
+  if (globalFlag !== undefined && globalFlag !== true && globalFlag !== "true") throw new Error("--global takes no value");
+  if (globalFlag !== undefined && scope === "workspace") throw new Error("--global conflicts with --scope workspace");
+  return globalFlag !== undefined ? "global" : scope;
 }
 
 export function flagInt(args: ParsedArgs, name: string): number | undefined {

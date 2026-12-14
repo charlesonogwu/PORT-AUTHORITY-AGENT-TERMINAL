@@ -4,6 +4,7 @@
  * A "lane" is one agent's reserved working slot: an app port, a Chrome debug port,
  * a Chrome profile directory, and metadata identifying who owns it.
  */
+import type { SavedLoginScope } from "./saved-logins.js";
 export type LaneStatus = "reserved" | "active" | "stale" | "released";
 /** Browser-process state, separate from the lane's allocation status. */
 export type BrowserLifecycleState = "starting" | "active" | "disconnected" | "recoverable" | "crashed" | "closed";
@@ -39,11 +40,13 @@ export interface Lane {
      */
     sessionId: string;
     task?: string;
-    /** Historical user confirmation only; never proof of current authentication. */
+    /** Historical user confirmation only; never proof of current authentication.
+     *  `scope` absent = "workspace" (every record written before the field existed). */
     savedLogins?: {
         website: string;
         confirmedAt: string;
         accountLabel?: string;
+        scope?: SavedLoginScope;
     }[];
     /** User-facing name for the intended saved browser account/profile. */
     profileLabel?: string;

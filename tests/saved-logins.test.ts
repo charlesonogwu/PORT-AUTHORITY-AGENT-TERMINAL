@@ -140,3 +140,80 @@ test("saved-login lookup treats Windows folder names case-insensitively", { skip
   const found = await findSavedLogins({ cwd: lane.cwd.toUpperCase().split("\\").join("/"), website: "example.com" });
   assert.equal(found.reconnect?.laneId, lane.id);
 }));
+
+test("a global login is found from another workspace and with no workspace at all", async () => withTempHome(async home => {
+  const lane = await seed(home);
+  const elsewhere = join(home, "elsewhere");
+  const saved = await rememberSavedLogin(lane.id, { website: "amazon.com", confirmed: true, scope: "global" });
+  assert.equal(saved.savedLogins?.[0]?.scope, "global");
+  assert.equal((await findSavedLogins({ cwd: elsewhere, website: "amazon.com" })).reconnect?.laneId, lane.id);
+  assert.equal((await findSavedLogins({ website: "amazon.com", scope: "global" })).reconnect?.laneId, lane.id);
+  assert.equal((await findSavedLogins({ cwd: elsewhere, website: "amazon.com", scope: "global" })).reconnect?.laneId, lane.id);
+  assert.equal((await findSavedLogins({ cwd: lane.cwd, website: "amazon.com" })).reconnect?.laneId, lane.id);
+  // A workspace-only search never returns a global login, even from its own folder.
+  assert.equal((await findSavedLogins({ cwd: lane.cwd, website: "amazon.com", scope: "workspace" })).lanes.length, 0);
+  await assert.rejects(findSavedLogins({ website: "amazon.com" }), /cwd/);
+  await assert.rejects(findSavedLogins({ website: "amazon.com", scope: "workspace" }), /cwd/);
+  await assert.rejects(findSavedLogins({ cwd: " ", website: "amazon.com", scope: "global" }), /cwd/);
+  await assert.rejects(findSavedLogins({ cwd: lane.cwd, website: "amazon.com", scope: "everywhere" as never }), /scope/);
+  await assert.rejects(rememberSavedLogin(lane.id, { website: "amazon.com", confirmed: true, scope: "everywhere" as never }), /scope/);
+}));
+
+test("a workspace login stays inside its workspace and is stored without a scope", async () => withTempHome(async home => {
+  const lane = await seed(home);
+  const elsewhere = join(home, "elsewhere");
+  for (const scope of [undefined, "workspace"] as const) {
+    const saved = await rememberSavedLogin(lane.id, { website: "example.com", confirmed: true, ...(scope ? { scope } : {}) });
+    assert.deepEqual(Object.keys(saved.savedLogins![0]!).sort(), ["confirmedAt", "website"]);
+  }
+  assert.equal((await findSavedLogins({ cwd: elsewhere, website: "example.com" })).lanes.length, 0);
+  assert.equal((await findSavedLogins({ website: "example.com", scope: "global" })).lanes.length, 0);
+  assert.equal((await findSavedLogins({ cwd: lane.cwd, website: "example.com" })).reconnect?.laneId, lane.id);
+  assert.equal((await findSavedLogins({ cwd: lane.cwd, website: "example.com", scope: "workspace" })).reconnect?.laneId, lane.id);
+}));
+
+test("amazon.com and ebay.com saved globally on one PPID both resolve to that exact PPID", async () => withTempHome(async home => {
+  const lane = await seed(home);
+  await rememberSavedLogin(lane.id, { website: "amazon.com", confirmed: true, scope: "global" });
+  const saved = await rememberSavedLogin(lane.id, { website: "ebay.com", confirmed: true, scope: "global" });
+  assert.deepEqual(saved.savedLogins?.map(l => [l.website, l.scope]), [["amazon.com", "global"], ["ebay.com", "global"]]);
+  assert.equal(saved.chromeProfileDir, lane.chromeProfileDir);
+  for (const website of ["amazon.com", "ebay.com"]) {
+    assert.equal((await findSavedLogins({ cwd: join(home, "elsewhere"), website })).reconnect?.laneId, lane.id);
+    assert.equal((await findSavedLogins({ website, scope: "global" })).reconnect?.laneId, lane.id);
+  }
+}));
+
+test("a workspace login and a global login for one site are both returned, never guessed", async () => withTempHome(async home => {
+  const local = await seed(home, "lane_local");
+  const shared = await seed(home, "lane_shared", join(home, "other"));
+  await rememberSavedLogin(local.id, { website: "example.com", confirmed: true });
+  await rememberSavedLogin(shared.id, { website: "example.com", confirmed: true, scope: "global" });
+  const found = await findSavedLogins({ cwd: local.cwd, website: "example.com" });
+  assert.deepEqual(found.lanes.map(l => l.id), [local.id, shared.id]);
+  assert.equal(found.reconnect, null);
+  assert.equal((await findSavedLogins({ cwd: local.cwd, website: "example.com", scope: "workspace" })).reconnect?.laneId, local.id);
+  assert.equal((await findSavedLogins({ cwd: local.cwd, website: "example.com", scope: "global" })).reconnect?.laneId, shared.id);
+}));
+
+test("account nicknames disambiguate global logins", async () => withTempHome(async home => {
+  const a = await seed(home, "lane_a"); const b = await seed(home, "lane_b", join(home, "other"));
+  await rememberSavedLogin(a.id, { website: "amazon.com", confirmed: true, accountLabel: "Personal", scope: "global" });
+  await rememberSavedLogin(b.id, { website: "amazon.com", confirmed: true, accountLabel: "Work", scope: "global" });
+  const both = await findSavedLogins({ website: "amazon.com", scope: "global" });
+  assert.equal(both.lanes.length, 2);
+  assert.equal(both.reconnect, null);
+  assert.equal((await findSavedLogins({ website: "amazon.com", scope: "global", accountLabel: "Work" })).reconnect?.laneId, b.id);
+  assert.equal((await findSavedLogins({ cwd: join(home, "third"), website: "amazon.com", accountLabel: "Personal" })).reconnect?.laneId, a.id);
+}));
+
+test("a global login survives release and prune, and blocks lane removal and profile pruning", async () => withTempHome(async home => {
+  const lane = await seed(home);
+  await rememberSavedLogin(lane.id, { website: "amazon.com", confirmed: true, scope: "global" });
+  await setLaneStatus(lane.id, "released");
+  assert.deepEqual((await pruneReleasedLanes({ all: true })).pruned, []);
+  assert.equal((await findSavedLogins({ website: "amazon.com", scope: "global" })).reconnect?.laneId, lane.id);
+  await assert.rejects(removeLane(lane.id), /saved login/i);
+  assert.equal(selectPruneCandidates(await listProfiles(), { includeReleased: true, includeStale: true }).length, 0);
+  await access(lane.chromeProfileDir);
+}));
