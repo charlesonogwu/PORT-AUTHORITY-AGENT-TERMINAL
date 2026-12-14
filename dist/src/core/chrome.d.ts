@@ -174,7 +174,16 @@ export declare class UnsafeChromeArgError extends Error {
 export declare class BrowserBinaryNotFoundError extends Error {
     constructor(browser: string, candidates: string[]);
 }
-export declare function resolveChromeBinary(explicit?: string): string;
+/**
+ * First of `names` that is an executable file in a directory of a POSIX `PATH`.
+ * Returns the bare name, which spawn resolves through that same PATH. The PATH
+ * string and the file check are parameters so tests need no real browser.
+ */
+export declare function findBinaryOnPath(names: readonly string[], pathEnv?: string | undefined, isExecutable?: (file: string) => boolean): string | undefined;
+export declare function resolveChromeBinary(explicit?: string, host?: {
+    platform: NodeJS.Platform;
+    findOnPath: (names: readonly string[]) => string | undefined;
+}): string;
 /**
  * Build the Chrome launch command for a lane. We always pass:
  *   --remote-debugging-port=<port>

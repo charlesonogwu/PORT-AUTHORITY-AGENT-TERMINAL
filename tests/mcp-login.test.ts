@@ -59,3 +59,49 @@ test("MCP login tools require confirmation and list uses exact owner and nonblan
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test("MCP global saved logins are found without cwd and from another workspace", async () => {
+  const home = await mkdtemp(join(tmpdir(), "pp-mcp-global-"));
+  const previous = process.env.PORTPILOT_HOME;
+  process.env.PORTPILOT_HOME = home;
+  const elsewhere = join(home, "elsewhere");
+  const lane = { id: "lane_global_one", owner: "codex", cwd: join(home, "project"), project: "project", status: "released", chromeProfileDir: join(home, "profiles", "one"), createdAt: new Date().toISOString(), lastSeen: new Date().toISOString() };
+  const server = buildMcpServer();
+  const client = new Client({ name: "global-login-test", version: "1" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = await client.callTool({ name, arguments: args });
+    if (result.isError) return { ok: false };
+    return JSON.parse((result.content as Array<{ text: string }>)[0]!.text);
+  };
+  try {
+    await mkdir(lane.chromeProfileDir, { recursive: true });
+    await writeFile(join(home, "lanes.json"), JSON.stringify({ version: 1, lanes: [lane] }));
+    await server.connect(b); await client.connect(a);
+    assert.equal((await call("remember_login", { laneId: lane.id, website: "amazon.com", confirmed: true, scope: "everywhere" })).ok, false);
+    const saved = await call("remember_login", { laneId: lane.id, website: "amazon.com", confirmed: true, scope: "global" });
+    assert.equal(saved.ok, true);
+    assert.equal(saved.lane.savedLogins[0].scope, "global");
+
+    const noCwd = await call("find_saved_login", { website: "amazon.com", scope: "global" });
+    assert.equal(noCwd.ok, true);
+    assert.equal(noCwd.reconnect.laneId, lane.id);
+    assert.equal((await call("find_saved_login", { cwd: elsewhere, website: "amazon.com" })).reconnect.laneId, lane.id);
+    const workspaceOnly = await call("find_saved_login", { cwd: elsewhere, website: "amazon.com", scope: "workspace" });
+    assert.equal(workspaceOnly.ok, false);
+    assert.equal(workspaceOnly.lanes.length, 0);
+
+    const missingCwd = await call("find_saved_login", { website: "amazon.com" });
+    assert.equal(missingCwd.ok, false);
+    assert.match(missingCwd.error, /cwd/);
+    for (const cwd of ["", "   "]) {
+      assert.equal((await call("find_saved_login", { cwd, website: "amazon.com" })).ok, false);
+      assert.equal((await call("find_saved_login", { cwd, website: "amazon.com", scope: "global" })).ok, false);
+    }
+    assert.equal((await call("find_saved_login", { cwd: elsewhere, website: "amazon.com", scope: "everywhere" })).ok, false);
+  } finally {
+    await client.close(); await server.close();
+    if (previous === undefined) delete process.env.PORTPILOT_HOME; else process.env.PORTPILOT_HOME = previous;
+    await rm(home, { recursive: true, force: true });
+  }
+});

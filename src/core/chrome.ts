@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
@@ -326,7 +326,33 @@ export class BrowserBinaryNotFoundError extends Error {
   }
 }
 
-export function resolveChromeBinary(explicit?: string): string {
+function isExecutableFile(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * First of `names` that is an executable file in a directory of a POSIX `PATH`.
+ * Returns the bare name, which spawn resolves through that same PATH. The PATH
+ * string and the file check are parameters so tests need no real browser.
+ */
+export function findBinaryOnPath(
+  names: readonly string[],
+  pathEnv: string | undefined = process.env.PATH,
+  isExecutable: (file: string) => boolean = isExecutableFile,
+): string | undefined {
+  const dirs = (pathEnv ?? "").split(posix.delimiter).filter(Boolean);
+  return names.find((name) => dirs.some((dir) => isExecutable(posix.join(dir, name))));
+}
+
+export function resolveChromeBinary(
+  explicit?: string,
+  host: { platform: NodeJS.Platform; findOnPath: (names: readonly string[]) => string | undefined } = { platform: process.platform, findOnPath: findBinaryOnPath },
+): string {
   if (explicit && explicit.length > 0) {
     if (!isChromeBinaryPath(explicit)) {
       throw new UnsafeChromeArgError(
@@ -338,12 +364,15 @@ export function resolveChromeBinary(explicit?: string): string {
   }
   const envBin = process.env.PORTPILOT_CHROME_BIN ?? process.env.CHROME_PATH;
   if (envBin && envBin.length > 0) return envBin;
-  const candidates = DEFAULT_CHROME_BINARIES[process.platform] ?? DEFAULT_CHROME_BINARIES.linux!;
-  if (process.platform === "darwin") {
+  const candidates = DEFAULT_CHROME_BINARIES[host.platform] ?? DEFAULT_CHROME_BINARIES.linux!;
+  if (host.platform === "darwin") {
     const found = candidates.find((candidate) => existsSync(candidate));
     if (found) return found;
     throw new BrowserBinaryNotFoundError("Chrome", candidates);
   }
+  // Debian ships Chromium as `chromium`, not `google-chrome`: use whichever is
+  // installed. With none on PATH the first name is kept, as before.
+  if (host.platform === "linux") return host.findOnPath(candidates) ?? candidates[0]!;
   return candidates[0]!;
 }
 

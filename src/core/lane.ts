@@ -6,6 +6,7 @@
  */
 
 import { posix, win32 } from "node:path";
+import type { SavedLoginScope } from "./saved-logins.js";
 
 export type LaneStatus = "reserved" | "active" | "stale" | "released";
 
@@ -54,8 +55,9 @@ export interface Lane {
    */
   sessionId: string;
   task?: string;
-  /** Historical user confirmation only; never proof of current authentication. */
-  savedLogins?: { website: string; confirmedAt: string; accountLabel?: string }[];
+  /** Historical user confirmation only; never proof of current authentication.
+   *  `scope` absent = "workspace" (every record written before the field existed). */
+  savedLogins?: { website: string; confirmedAt: string; accountLabel?: string; scope?: SavedLoginScope }[];
   /** User-facing name for the intended saved browser account/profile. */
   profileLabel?: string;
   /** Normalized purpose tags used to rediscover this PPID across agents. */

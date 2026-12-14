@@ -270,6 +270,7 @@ export function buildMcpServer() {
             website: z.string().trim().min(1),
             confirmed: z.literal(true).describe("Required explicit user confirmation of this website login on this PPID."),
             accountLabel: z.string().optional(),
+            scope: z.enum(["workspace", "global"]).optional().describe("Where this login can be found. Default 'workspace': only from this lane's project folder. 'global': from every workspace, for an account the user wants reused across projects."),
         },
     }, async (args) => {
         try {
@@ -282,11 +283,12 @@ export function buildMcpServer() {
     });
     server.registerTool("find_saved_login", {
         title: "Find a confirmed saved website login before opening its exact profile",
-        description: "Look up saved website logins by project cwd, normalized website hostname including port, and optional account label, across owners. These local records are exposed to the requesting agent; they contain no credentials and do not prove current authentication. On one match call open with the returned exact laneId/PPID. On no matches stop and report failure; on multiple matches ask the user which PPID/account to use. Never create a replacement profile or treat generic purpose tags as logins. Lookup does not launch a browser.",
+        description: "Look up saved website logins by project cwd, normalized website hostname including port, and optional account label, across owners. With cwd, matches logins saved in that workspace plus logins saved as global in any workspace. Pass scope 'global' to search only global logins (cwd is then optional), or scope 'workspace' to search only that workspace. These local records are exposed to the requesting agent; they contain no credentials and do not prove current authentication. On one match call open with the returned exact laneId/PPID. On no matches stop and report failure; on multiple matches ask the user which PPID/account to use. Never create a replacement profile or treat generic purpose tags as logins. Lookup does not launch a browser.",
         inputSchema: {
-            cwd: z.string().trim().min(1),
+            cwd: z.string().optional().describe("Project folder. Required unless scope is 'global'."),
             website: z.string().trim().min(1),
             accountLabel: z.string().optional(),
+            scope: z.enum(["workspace", "global"]).optional(),
         },
     }, async (args) => {
         try {

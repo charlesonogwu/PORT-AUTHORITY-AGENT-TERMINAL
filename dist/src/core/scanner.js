@@ -141,7 +141,7 @@ export function parseUnixPsOutput(stdout) {
     }
     return byPid;
 }
-async function lookupUnixProcesses(pids, signal) {
+async function lookupUnixProcesses(pids, run, signal) {
     const byPid = new Map();
     const wanted = Array.from(new Set(Array.from(pids).filter((pid) => Number.isInteger(pid) && pid > 0)));
     // Keep argv small on hosts with many listeners. Values are numeric PIDs only;
@@ -149,7 +149,7 @@ async function lookupUnixProcesses(pids, signal) {
     for (let start = 0; start < wanted.length; start += 100) {
         const batch = wanted.slice(start, start + 100);
         try {
-            const res = await runCommand("ps", ["-ww", "-p", batch.join(","), "-o", "pid=", "-o", "command="], { signal, timeoutMs: 8_000 });
+            const res = await run("ps", ["-ww", "-p", batch.join(","), "-o", "pid=", "-o", "command="], { signal, timeoutMs: 8_000 });
             for (const [pid, meta] of parseUnixPsOutput(res.stdout))
                 byPid.set(pid, meta);
         }
@@ -284,27 +284,31 @@ async function scanWindowsNative(opts) {
     }
     return observations;
 }
-async function scanUnixNative(opts) {
-    // lsof gives us listener PID/name; ps supplies the complete argv needed to
-    // prove a Chromium --user-data-dir or Firefox -profile belongs to a lane.
+/** Add each listener's full command line from ps. lsof and ss report only the
+ * process name; the argv is what proves a Chromium --user-data-dir or Firefox
+ * -profile belongs to a lane. */
+async function withUnixCommandLines(observations, run, signal) {
+    const lookup = await lookupUnixProcesses(observations.map((observation) => observation.pid).filter((pid) => typeof pid === "number"), run, signal);
+    for (const observation of observations) {
+        if (typeof observation.pid !== "number")
+            continue;
+        const meta = lookup.byPid.get(observation.pid);
+        if (!meta)
+            continue;
+        observation.command ??= meta.command;
+        observation.commandLine = meta.commandLine;
+    }
+    return observations;
+}
+/** Exported with an injectable command runner so the lsof and ss branches can
+ * be tested on any OS. Callers use scanNative. */
+export async function scanUnixNative(opts, run = runCommand) {
     let lsofAvailable = false;
     try {
-        const res = await runCommand("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"], { signal: opts.signal, timeoutMs: 6000 });
+        const res = await run("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"], { signal: opts.signal, timeoutMs: 6000 });
         lsofAvailable = isAuthoritativeLsofResult(res);
-        if (res.stdout.trim()) {
-            const observations = parseLsofOutput(res.stdout);
-            const lookup = await lookupUnixProcesses(observations.map((observation) => observation.pid).filter((pid) => typeof pid === "number"), opts.signal);
-            for (const observation of observations) {
-                if (typeof observation.pid !== "number")
-                    continue;
-                const meta = lookup.byPid.get(observation.pid);
-                if (!meta)
-                    continue;
-                observation.command ??= meta.command;
-                observation.commandLine = meta.commandLine;
-            }
-            return observations;
-        }
+        if (res.stdout.trim())
+            return await withUnixCommandLines(parseLsofOutput(res.stdout), run, opts.signal);
     }
     catch {
         opts.signal?.throwIfAborted();
@@ -312,11 +316,12 @@ async function scanUnixNative(opts) {
     }
     let ssAvailable = false;
     try {
-        const res = await runCommand("ss", ["-tlnp"], { signal: opts.signal, timeoutMs: 6000 });
+        const res = await run("ss", ["-tlnp"], { signal: opts.signal, timeoutMs: 6000 });
         ssAvailable = res.code === 0;
         if (!ssAvailable)
             throw new Error(`ss exited with code ${res.code}`);
-        return parseSsOutput(res.stdout);
+        // Debian has ss (iproute2) but no lsof by default.
+        return await withUnixCommandLines(parseSsOutput(res.stdout), run, opts.signal);
     }
     catch {
         opts.signal?.throwIfAborted();

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { flagBool, parseArgs } from "../src/cli/args.js";
+import { flagBool, flagLoginScope, parseArgs } from "../src/cli/args.js";
 
 test("only purpose accumulates; repeated dry-run uses its final scalar", () => {
   const args = parseArgs(["open", "--dry-run=false", "--dry-run=true", "--purpose=a", "--purpose=b"]);
@@ -56,5 +56,56 @@ test("CLI saved login confirmation, discovery, ambiguity and list safety", async
     assert.equal(stillAmbiguous.reconnect, null);
     assert.equal(stillAmbiguous.ok, false);
     assert.match(stillAmbiguous.error, /multiple/i);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test("--global and --scope resolve to one saved-login scope or fail cleanly", () => {
+  const scope = (...argv: string[]) => flagLoginScope(parseArgs(["find-login", ...argv]));
+  assert.equal(scope("--website", "amazon.com"), undefined);
+  assert.equal(scope("--global", "--website", "amazon.com"), "global");
+  assert.equal(scope("--scope", "global"), "global");
+  assert.equal(scope("--scope=workspace"), "workspace");
+  assert.equal(scope("--global", "--scope", "global"), "global");
+  assert.throws(() => scope("--global", "--scope", "workspace"), /conflicts/);
+  assert.throws(() => scope("--scope", "everywhere"), /workspace or global/);
+  assert.throws(() => scope("--scope"), /workspace or global/);
+  // `--global amazon.com` would otherwise swallow the website as the flag's value.
+  assert.throws(() => scope("--global", "amazon.com"), /takes no value/);
+});
+
+test("CLI global saved logins: one PPID, found without --cwd and from another folder", async () => {
+  const home = await mkdtemp(join(tmpdir(), "pp-cli-global-"));
+  const id = "lane_global_ppid";
+  const lane = { id, owner: "codex", cwd: join(home, "project"), project: "project", status: "released", chromeProfileDir: join(home, "profiles", id), createdAt: new Date().toISOString(), lastSeen: new Date().toISOString() };
+  const run = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", "src/cli/index.ts", ...args, "--json"], { cwd: process.cwd(), env: { ...process.env, PORTPILOT_HOME: home }, encoding: "utf8" });
+  const elsewhere = join(home, "elsewhere");
+  try {
+    await mkdir(lane.chromeProfileDir, { recursive: true });
+    await writeFile(join(home, "lanes.json"), JSON.stringify({ version: 1, lanes: [lane] }));
+    for (const bad of [["--global", "--scope", "workspace"], ["--scope", "everywhere"]]) {
+      const refused = run("remember-login", "--lane-id", id, "--website", "amazon.com", "--confirmed", ...bad);
+      assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+      assert.equal(JSON.parse(refused.stdout).ok, false);
+    }
+    const amazon = run("remember-login", "--lane-id", id, "--website", "amazon.com", "--confirmed", "--global");
+    assert.equal(amazon.status, 0, amazon.stdout + amazon.stderr);
+    const ebay = run("remember-login", "--lane-id", id, "--website", "ebay.com", "--confirmed", "--scope", "global");
+    assert.deepEqual(JSON.parse(ebay.stdout).lane.savedLogins.map((l: { website: string; scope?: string }) => [l.website, l.scope]), [["amazon.com", "global"], ["ebay.com", "global"]]);
+
+    const noCwd = run("find-login", "--global", "--website", "amazon.com");
+    assert.equal(noCwd.status, 0, noCwd.stdout + noCwd.stderr);
+    assert.equal(JSON.parse(noCwd.stdout).reconnect.laneId, id);
+    const otherFolder = run("find-login", "--cwd", elsewhere, "--website", "ebay.com");
+    assert.equal(otherFolder.status, 0, otherFolder.stdout + otherFolder.stderr);
+    assert.equal(JSON.parse(otherFolder.stdout).reconnect.laneId, id);
+    const workspaceOnly = run("find-login", "--cwd", elsewhere, "--website", "ebay.com", "--scope", "workspace");
+    assert.equal(workspaceOnly.status, 2);
+    assert.equal(JSON.parse(workspaceOnly.stdout).lanes.length, 0);
+
+    for (const bad of [[], ["--global", "--cwd="], ["--global", "--scope", "workspace", "--cwd", elsewhere], ["--scope", "everywhere", "--cwd", elsewhere]]) {
+      const refused = run("find-login", "--website", "amazon.com", ...bad);
+      assert.equal(refused.status, 2, bad.join(" ") + refused.stdout + refused.stderr);
+      assert.equal(JSON.parse(refused.stdout).ok, false);
+    }
   } finally { await rm(home, { recursive: true, force: true }); }
 });
