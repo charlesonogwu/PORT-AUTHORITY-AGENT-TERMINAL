@@ -43,6 +43,8 @@ export interface BwResult {
 }
 /** Hold the vault lock, which every `bw` call and the setup folder swap take. Keep `fn` short: it must finish within BW_TIMEOUT_MS. */
 export declare function withBwLock<T>(fn: () => Promise<T>): Promise<T>;
+/** Hold a second lock in the vault folder across several `bw` calls. Take it before any `bw` call, never inside withBwLock. */
+export declare function withVaultLock<T>(name: string, fn: () => Promise<T>): Promise<T>;
 /** Run one `bw` command under the vault lock. */
 export declare function runBw(run: BwRun): Promise<BwResult>;
 /** A short, secret-free reason from bw's stderr. Never include stdout: it can hold vault data. */

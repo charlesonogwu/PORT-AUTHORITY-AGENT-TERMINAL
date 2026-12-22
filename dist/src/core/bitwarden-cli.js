@@ -3,7 +3,7 @@ import { access, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { platform } from "node:os";
-import { acquireLock, withLock } from "./lockfile.js";
+import { LockError, acquireLock, withLock } from "./lockfile.js";
 import { portpilotHome } from "./paths.js";
 export class VaultError extends Error {
     code;
@@ -162,6 +162,20 @@ export async function withBwLock(fn) {
     await reclaimDeadLock(lockFile);
     // A live holder finishes or times out within BW_TIMEOUT_MS, so the lock goes stale just after that, before waiters give up.
     return withLock(lockFile, fn, { staleMs: BW_TIMEOUT_MS + 5_000, timeoutMs: BW_TIMEOUT_MS + 15_000 });
+}
+/** Hold a second lock in the vault folder across several `bw` calls. Take it before any `bw` call, never inside withBwLock. */
+export async function withVaultLock(name, fn) {
+    await mkdir(vaultDir(), { recursive: true, mode: 0o700 });
+    const lockFile = join(vaultDir(), name);
+    await reclaimDeadLock(lockFile);
+    try {
+        return await withLock(lockFile, fn, { staleMs: 300_000, timeoutMs: 60_000 });
+    }
+    catch (err) {
+        if (err instanceof LockError)
+            throw new VaultError("bw_failed", "another agent is busy with the vault on this computer; try again in a minute");
+        throw err;
+    }
 }
 /** Run one `bw` command under the vault lock. */
 export async function runBw(run) {

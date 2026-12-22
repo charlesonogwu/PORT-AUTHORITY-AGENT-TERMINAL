@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { access, chmod, mkdir, readFile, readdir, writeFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 import { withTempHome } from "./helpers.js";
+import { acquireLock } from "../src/core/lockfile.js";
 import {
   VaultError,
   addVaultItem,
@@ -462,6 +464,7 @@ test("Windows store encrypts with DPAPI", { skip: process.platform !== "win32" }
 const SUPABASE_PW = "supabase-pw-789";
 const supabase = (extra: Record<string, unknown> = {}) => ({
   ...login("i-supa-tyler", "Tyler's Supabase", "https://supabase.com", SUPABASE_PW, "f-ask"),
+  login: { username: "i-supa-tyler@example.com", password: SUPABASE_PW, autofillOnPageLoad: false, uris: [{ uri: "https://supabase.com", match: null }] },
   notes: "keep me",
   favorite: true,
   fields: [{ name: "PIN", value: "4321", type: 1 }],
@@ -495,12 +498,39 @@ test("adding a known project or removing an unknown one edits nothing", async ()
   }, { items: [supabase({ fields: [{ name: "projects", value: "lash-booking", type: 0 }] })] });
 });
 
-test("two agents adding projects at once both keep theirs", async () => {
+test("a project waits for another agent's change to finish before reading the login", async () => {
+  await withFakeBw(async ({ home, log, files }) => {
+    await setUp(files);
+    const release = await acquireLock(join(home, "vault", "projects.lock"));
+    const before = (await log()).length;
+    const linking = linkVaultProject({ item: "Tyler's Supabase", project: "one" });
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    assert.ok((await log()).slice(before).every(e => e.args[0] === "status"), "nothing is read or saved while another agent holds the lock");
+    await release();
+    assert.deepEqual((await linking).projects, ["one"]);
+  }, { items: [supabase()] });
+});
+
+test("a crashed agent's lock doesn't block saving a project", async () => {
+  await withFakeBw(async ({ home, files }) => {
+    await setUp(files);
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    await writeFile(join(home, "vault", "projects.lock"), JSON.stringify({ pid: gone, acquiredAt: new Date().toISOString() }));
+    const started = Date.now();
+    assert.deepEqual((await linkVaultProject({ item: "Tyler's Supabase", project: "one" })).projects, ["one"]);
+    assert.ok(Date.now() - started < 30_000);
+  }, { items: [supabase()] });
+});
+
+test("a project added on another computer meanwhile is kept", async () => {
   await withFakeBw(async ({ files }) => {
     await setUp(files);
-    await Promise.all(["one", "two"].map(project => linkVaultProject({ item: "Tyler's Supabase", project })));
-    assert.deepEqual([...(await listVaultItems())[0]!.projects!].sort(), ["one", "two"]);
-  }, { items: [supabase()] });
+    assert.deepEqual((await linkVaultProject({ item: "Tyler's Supabase", project: "beta" })).projects, ["alpha", "from-laptop", "beta"]);
+    assert.deepEqual((await listVaultItems())[0]!.projects, ["alpha", "from-laptop", "beta"]);
+  }, {
+    items: [supabase({ fields: [{ name: "Projects", value: "alpha", type: 0 }] })],
+    changedBeforeGet: [supabase({ fields: [{ name: "Projects", value: "alpha, from-laptop", type: 0 }] })],
+  });
 });
 
 test("sign-in says which projects the account has", async () => {
