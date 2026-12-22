@@ -24,6 +24,9 @@ import { clickExpr, evalWrapperExpr, fillExpr, metaExpr, textExpr } from "./page
 
 export const TEXT_CAP_CHARS = 20_000;
 
+/** Name of the isolated world / sandbox PortPilot's own snippets run in. */
+const ISOLATED_WORLD = "portpilot-vault";
+
 export interface PageTab {
   id: string;
   url: string;
@@ -47,9 +50,10 @@ export interface PageController {
   navigate(url: string, tabId?: string): Promise<{ url: string; title: string }>;
   /** Evaluate a caller-supplied JS EXPRESSION; awaited and JSON round-tripped. */
   evalExpression(expression: string, tabId?: string): Promise<unknown>;
-  /** Run one of PortPilot's own JSON-returning snippets (pagejs.ts), unwrapped.
+  /** Run one of PortPilot's own JSON-returning snippets (pagejs.ts) in an
+   *  isolated world (CDP) or sandbox (BiDi) the page's scripts can't reach.
    *  Internal: never pass agent-supplied code here; use evalExpression for that. */
-  evalInternalJson(expression: string, tabId?: string): Promise<unknown>;
+  evalIsolatedJson(expression: string, tabId?: string): Promise<unknown>;
   text(selector: string | undefined, tabId?: string): Promise<{ found: boolean; truncated?: boolean; text: string }>;
   click(selector: string, tabId?: string): Promise<{ clicked: boolean; error?: string }>;
   fill(selector: string, value: string, tabId?: string): Promise<{ filled: boolean; value?: string; error?: string }>;
@@ -154,9 +158,9 @@ class BidiPageController implements PageController {
     return this.client.evalJson(ctx, evalWrapperExpr(expression));
   }
 
-  async evalInternalJson(expression: string, tabId?: string): Promise<unknown> {
+  async evalIsolatedJson(expression: string, tabId?: string): Promise<unknown> {
     const ctx = await this.resolveContext(tabId);
-    return this.client.evalJson(ctx, expression);
+    return this.client.evalJson(ctx, expression, ISOLATED_WORLD);
   }
 
   async text(selector: string | undefined, tabId?: string): Promise<{ found: boolean; truncated?: boolean; text: string }> {
@@ -257,9 +261,9 @@ class CdpPageController implements PageController {
     return client.evalJson(evalWrapperExpr(expression));
   }
 
-  async evalInternalJson(expression: string, tabId?: string): Promise<unknown> {
+  async evalIsolatedJson(expression: string, tabId?: string): Promise<unknown> {
     const client = await this.clientFor(tabId);
-    return client.evalJson(expression);
+    return client.evalJsonIsolated(expression, ISOLATED_WORLD);
   }
 
   async text(selector: string | undefined, tabId?: string): Promise<{ found: boolean; truncated?: boolean; text: string }> {

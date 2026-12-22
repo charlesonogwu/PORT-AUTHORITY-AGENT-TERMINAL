@@ -1,9 +1,9 @@
 /**
  * Pure rules for vault sign-in: which saved login a request names, which
- * websites that login may be typed into, and which logins need the user's
- * yes first. No I/O here, so every rule is unit-tested directly.
+ * pages that login may be typed into, and which logins need the user's yes
+ * first. No I/O here, so every rule is unit-tested directly.
  */
-/** Logins in a Bitwarden folder with this name need the user's yes each time. */
+/** Logins in a Bitwarden folder with this name (or nested under it) need the user's yes each time. */
 export declare const ASK_FIRST_FOLDER = "Ask first";
 export interface VaultUri {
     uri: string;
@@ -20,6 +20,26 @@ export interface VaultFolder {
     id: string;
     name: string;
 }
+/**
+ * Where a login may be typed, from one saved URI:
+ *   domain: the base domain and its subdomains (Bitwarden's default)
+ *   host:   exactly this host and port
+ *   prefix: URLs starting with this one; exact: only this URL
+ * Every rule also needs https, except on this computer.
+ */
+export type LoginRule = {
+    type: "domain";
+    base: string;
+} | {
+    type: "host";
+    host: string;
+} | {
+    type: "prefix";
+    url: string;
+} | {
+    type: "exact";
+    url: string;
+};
 export type ItemSelection<T extends VaultItem> = {
     kind: "one";
     item: T;
@@ -37,14 +57,17 @@ export declare function normalizeItemName(name: string): string;
  * partial name returns the similar names so the agent can ask the user.
  */
 export declare function selectVaultItem<T extends VaultItem>(items: T[], requested: string): ItemSelection<T>;
-/** Hosts this item may be typed into, from its http(s) URIs. Regex and "never" URIs are skipped. */
+/** The rules a login item's URIs allow. Regex, "never" and non-web URIs give none. */
+export declare function loginRulesFor(item: VaultItem): LoginRule[];
+/** Hosts an item is saved for, for showing to agents. */
 export declare function allowedHostsFor(item: VaultItem): string[];
-/**
- * A saved host covers itself and its subdomains. A leading "www." is dropped
- * first, so www.amazon.com also covers amazon.com and signin.amazon.com.
- */
-export declare function hostBase(host: string): string;
-/** May an item saved for `allowedHosts` be typed into the page at `pageUrl`? */
-export declare function hostAllowed(pageUrl: string, allowedHosts: string[]): boolean;
-/** True when the item sits in the Ask first folder. */
+/** Does one rule allow this page? Shared with the in-page check in pagejs.ts, which mirrors it. */
+export declare function ruleAllows(rule: LoginRule, page: {
+    href: string;
+    host: string;
+    hostname: string;
+}): boolean;
+/** May a login with these rules be typed into the page at `pageUrl`? */
+export declare function urlAllowed(pageUrl: string, rules: LoginRule[]): boolean;
+/** True when the item sits in Ask first, a folder nested in it, or a folder this computer can't see. */
 export declare function needsConfirmation(item: VaultItem, folders: VaultFolder[]): boolean;

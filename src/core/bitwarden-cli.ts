@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { access, mkdir, realpath } from "node:fs/promises";
+import { access, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { platform } from "node:os";
@@ -34,6 +34,7 @@ export type VaultErrorCode =
   | "no_login_fields"
   | "selector_not_found"
   | "not_a_password_field"
+  | "ambiguous_username_field"
   | "duplicate_item";
 
 export class VaultError extends Error {
@@ -69,8 +70,10 @@ async function commandFor(path: string): Promise<BwCommand | undefined> {
     const script = join(dirname(path), "node_modules", "@bitwarden", "cli", "build", "bw.js");
     return (await exists(script)) ? { command: process.execPath, prefix: [script] } : undefined;
   }
+  // Resolve only to spot a JS entry point. Otherwise run the path as found:
+  // snap and Volta shims pick the program from the name they were called by.
   const real = await realpath(path);
-  return /\.[cm]?js$/i.test(real) ? { command: process.execPath, prefix: [real] } : { command: real, prefix: [] };
+  return /\.[cm]?js$/i.test(real) ? { command: process.execPath, prefix: [real] } : { command: path, prefix: [] };
 }
 
 /** Find `bw`: PORTPILOT_BW if set, else the PATH. */
@@ -115,8 +118,11 @@ function spawnBw(bw: BwCommand, run: BwRun): Promise<BwResult> {
       child.kill();
       reject(new VaultError("bw_failed", `Bitwarden CLI timed out running "${run.args[0]}"`));
     }, BW_TIMEOUT_MS);
-    child.stdout.on("data", (d: Buffer) => { stdout += d.toString("utf8"); });
-    child.stderr.on("data", (d: Buffer) => { stderr += d.toString("utf8"); });
+    // Decode as a stream, so a character split across chunks isn't corrupted.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (d: string) => { stdout += d; });
+    child.stderr.on("data", (d: string) => { stderr += d; });
     child.on("error", (err) => {
       clearTimeout(timer);
       reject(new VaultError("bw_missing", `could not start the Bitwarden CLI: ${err.message}`));
@@ -129,12 +135,31 @@ function spawnBw(bw: BwCommand, run: BwRun): Promise<BwResult> {
   });
 }
 
+/** Remove the lock if the process that took it no longer exists (it crashed mid-call). */
+async function reclaimDeadLock(lockFile: string): Promise<void> {
+  let pid: unknown;
+  try {
+    pid = (JSON.parse(await readFile(lockFile, "utf8")) as { pid?: unknown }).pid;
+  } catch {
+    return;
+  }
+  if (typeof pid !== "number" || pid === process.pid) return;
+  try {
+    process.kill(pid, 0);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ESRCH") await rm(lockFile, { force: true });
+  }
+}
+
 /** Run one `bw` command under the vault lock. */
 export async function runBw(run: BwRun): Promise<BwResult> {
   const bw = await resolveBw();
   if (!bw) throw new VaultError("bw_missing", "the Bitwarden CLI isn't installed on this computer; install it with: npm install -g @bitwarden/cli");
   await mkdir(vaultDir(), { recursive: true, mode: 0o700 });
-  return withLock(join(vaultDir(), "bw.lock"), () => spawnBw(bw, run), { staleMs: 2 * BW_TIMEOUT_MS, timeoutMs: BW_TIMEOUT_MS });
+  const lockFile = join(vaultDir(), "bw.lock");
+  await reclaimDeadLock(lockFile);
+  // A live holder finishes or times out within BW_TIMEOUT_MS, so the lock goes stale just after that, before waiters give up.
+  return withLock(lockFile, () => spawnBw(bw, run), { staleMs: BW_TIMEOUT_MS + 5_000, timeoutMs: BW_TIMEOUT_MS + 15_000 });
 }
 
 /** A short, secret-free reason from bw's stderr. Never include stdout: it can hold vault data. */

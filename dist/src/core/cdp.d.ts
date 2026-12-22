@@ -37,10 +37,17 @@ export declare class CdpClient {
     navigate(url: string): Promise<{
         url: string;
     }>;
-    /** Runtime.evaluate returning the raw returnByValue value. */
+    /** Runtime.evaluate returning the raw returnByValue value, in the page's world or the given context. */
     private evalRaw;
     /** Evaluate an expression that RETURNS A JSON STRING (see pagejs.ts). */
     evalJson(expression: string): Promise<unknown>;
+    /**
+     * Evaluate a JSON-string expression in a fresh isolated world on the main
+     * frame. The page's own scripts share the DOM but not the globals, so they
+     * can't patch the built-ins the expression uses or read its source. If the
+     * frame navigates first, the world is gone and the evaluate fails.
+     */
+    evalJsonIsolated(expression: string, worldName: string): Promise<unknown>;
     /** PNG screenshot of this page, as base64. */
     screenshot(): Promise<string>;
     close(): void;

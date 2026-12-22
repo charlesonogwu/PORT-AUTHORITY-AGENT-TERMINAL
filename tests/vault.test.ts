@@ -7,6 +7,7 @@ import { withTempHome } from "./helpers.js";
 import {
   VaultError,
   addVaultItem,
+  disconnectVault,
   listVaultItems,
   lockVault,
   setupVault,
@@ -83,7 +84,7 @@ function fakePage(url: string, reply: Record<string, unknown> = { ok: true, fill
   return {
     expressions,
     async tabs() { return [{ id: "t1", url, title: "Sign in" }]; },
-    async evalInternalJson(expression: string) { expressions.push(expression); return reply; },
+    async evalIsolatedJson(expression: string) { expressions.push(expression); return reply; },
   };
 }
 
@@ -243,6 +244,49 @@ test("sign-in before setup says so", async () => {
   await withFakeBw(async () => {
     await assert.rejects(signInFromVault(fakePage("https://www.amazon.com/"), { item: "John's Amazon" }), (err: unknown) => err instanceof VaultError && err.code === "not_set_up");
   });
+});
+
+test("a login moved into Ask first on another device is gated at once", async () => {
+  await withFakeBw(async ({ files, statePath }) => {
+    await setUp(files);
+    const state = JSON.parse(await readFile(statePath, "utf8"));
+    state.pendingItems = [login("i-amazon-tyler", "Tyler's Amazon", "https://www.amazon.com", "tyler-pw", "f-ask")];
+    await writeFile(statePath, JSON.stringify(state));
+    await assert.rejects(signInFromVault(fakePage("https://www.amazon.com/"), { item: "Tyler's Amazon" }), (err: unknown) => err instanceof VaultError && err.code === "needs_confirmation");
+  });
+});
+
+test("setup with a new API key signs out the old one first", async () => {
+  await withFakeBw(async ({ files, log, statePath }) => {
+    await setUp(files);
+    const state = JSON.parse(await readFile(statePath, "utf8"));
+    state.clientSecret = "rotated-secret";
+    await writeFile(statePath, JSON.stringify(state));
+    await writeFile(files.clientSecret!, "rotated-secret");
+    const status = await setUp(files);
+    assert.equal(status.state, "ready");
+    const commands = (await log()).map(e => e.args[0]);
+    assert.ok(commands.lastIndexOf("logout") < commands.lastIndexOf("login"), "logout comes before the new login");
+  });
+});
+
+test("disconnect signs out and forgets this computer", async () => {
+  await withFakeBw(async ({ files, log }) => {
+    await setUp(files);
+    await disconnectVault();
+    assert.equal((await vaultStatus()).state, "not_set_up");
+    assert.ok((await log()).some(e => e.args[0] === "logout"));
+  });
+});
+
+test("large vaults with non-ASCII names come through intact", async () => {
+  // 3-byte characters, so 64 KB pipe chunks are bound to split one.
+  const big = "’".repeat(200_000);
+  await withFakeBw(async ({ files }) => {
+    await setUp(files);
+    const items = await listVaultItems();
+    assert.ok(items.some(i => i.name === big), "a name split across output chunks must not be corrupted");
+  }, { items: [login("i-big", big, "https://example.com", "pw")] });
 });
 
 // ── listing, adding and locking ────────────────────────────────────────────

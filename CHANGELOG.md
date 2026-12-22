@@ -26,9 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the tab is on a site saved with the login (https) before the password leaves
   the vault, and again inside the page at the moment of typing. Results never
   carry a secret. Logins in the "Ask first" folder need the user's yes each
-  time. Each computer keeps only a Bitwarden device session (Windows DPAPI,
-  macOS Keychain, or a 0600 file on Linux), so it reopens after restarts;
-  the master password and API key are not stored.
+  time. Each computer keeps a Bitwarden device session (Windows DPAPI,
+  macOS Keychain, or a 0600 file on Linux), so it reopens after restarts.
+  PortPilot never stores the master password; the Bitwarden CLI keeps the
+  API key in its data file, which `portpilot vault disconnect` removes.
+  The fill runs in an isolated world (CDP) or sandbox (BiDi) and honours
+  Bitwarden's URI match settings.
 
 - A task-scoped PortPilot skill for Codex and Claude Code, including the Code
   tab inside Claude Desktop. Claude Code uses `/portpilot`; T3 Code's GUI

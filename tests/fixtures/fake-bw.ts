@@ -87,6 +87,13 @@ switch (command) {
     out(state.session);
     break;
   }
+  case "logout":
+    if (state.status === "unauthenticated") fail("You are not logged in.");
+    state.status = "unauthenticated";
+    state.session = null;
+    save();
+    out("You have logged out.");
+    break;
   case "lock":
     state.session = null;
     state.status = "locked";
@@ -96,7 +103,10 @@ switch (command) {
   case "sync":
     requireUnlocked();
     state.syncCount += 1;
-    state.items.push(...(state.pendingItems ?? []));
+    for (const pending of state.pendingItems ?? []) {
+      // An item edited elsewhere replaces the local copy; a new one is added.
+      state.items = [...state.items.filter(it => it.id !== pending.id), pending];
+    }
     state.pendingItems = [];
     save();
     out("Syncing complete.");

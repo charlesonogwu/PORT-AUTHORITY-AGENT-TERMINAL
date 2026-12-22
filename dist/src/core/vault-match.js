@@ -1,13 +1,15 @@
 /**
  * Pure rules for vault sign-in: which saved login a request names, which
- * websites that login may be typed into, and which logins need the user's
- * yes first. No I/O here, so every rule is unit-tested directly.
+ * pages that login may be typed into, and which logins need the user's yes
+ * first. No I/O here, so every rule is unit-tested directly.
  */
-/** Logins in a Bitwarden folder with this name need the user's yes each time. */
+/** Logins in a Bitwarden folder with this name (or nested under it) need the user's yes each time. */
 export const ASK_FIRST_FOLDER = "Ask first";
-/** Bitwarden URI match types that must never auto-fill from a host comparison. */
-const MATCH_REGEX = 4;
-const MATCH_NEVER = 5;
+/** Bitwarden's URI match types. null means the account default, which is Domain. */
+const MATCH_DOMAIN = 0;
+const MATCH_HOST = 1;
+const MATCH_STARTS_WITH = 2;
+const MATCH_EXACT = 3;
 /** Fold case, runs of spaces and curly apostrophes, so "John’s  amazon" names "John's Amazon". */
 export function normalizeItemName(name) {
     return name.replace(/[\u2018\u2019\u02bc]/g, "'").replace(/\s+/g, " ").trim().toLowerCase();
@@ -36,7 +38,7 @@ export function selectVaultItem(items, requested) {
         .slice(0, 10);
     return { kind: "none", similar };
 }
-function hostOf(uri) {
+function parseWebUri(uri) {
     const raw = uri.trim();
     if (!raw)
         return undefined;
@@ -45,35 +47,76 @@ function hostOf(uri) {
         return undefined;
     try {
         const url = new URL(hasScheme ? raw : `https://${raw}`);
-        return url.hostname.toLowerCase() || undefined;
+        return url.hostname ? url : undefined;
     }
     catch {
         return undefined;
     }
 }
-/** Hosts this item may be typed into, from its http(s) URIs. Regex and "never" URIs are skipped. */
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+/**
+ * Two-label endings shared by unrelated organizations (gov.uk, co.uk, com.au…).
+ * Not a full public suffix list, which PortPilot avoids as a dependency; it
+ * covers the common shapes so "www.gov.uk" never widens to every *.gov.uk.
+ */
+const SHARED_SUFFIX = /^(?:co|com|gov|ac|org|net|edu|nhs|mil|ltd|plc|sch|police|mod|or|ne|go|gob|gouv|govt|nic|res|info|biz)\.[a-z]{2}$/;
+function isSharedSuffix(host) {
+    return !host.includes(".") ? !LOCAL_HOSTS.has(host) : SHARED_SUFFIX.test(host);
+}
+/** The base a Domain rule covers: drop a leading www. unless that would leave a shared suffix. */
+function domainBase(hostname) {
+    const host = hostname.toLowerCase();
+    const stripped = host.startsWith("www.") ? host.slice(4) : host;
+    const base = isSharedSuffix(stripped) ? host : stripped;
+    return isSharedSuffix(base) ? undefined : base;
+}
+/** The rules a login item's URIs allow. Regex, "never" and non-web URIs give none. */
+export function loginRulesFor(item) {
+    const rules = [];
+    for (const u of item.uris) {
+        const url = parseWebUri(u.uri);
+        if (!url)
+            continue;
+        const match = u.match ?? MATCH_DOMAIN;
+        if (match === MATCH_DOMAIN) {
+            const base = domainBase(url.hostname);
+            if (base)
+                rules.push({ type: "domain", base });
+        }
+        else if (match === MATCH_HOST)
+            rules.push({ type: "host", host: url.host.toLowerCase() });
+        else if (match === MATCH_STARTS_WITH)
+            rules.push({ type: "prefix", url: url.href });
+        else if (match === MATCH_EXACT)
+            rules.push({ type: "exact", url: url.href });
+        // 4 (regular expression) and 5 (never) are never used for filling.
+    }
+    return rules;
+}
+/** Hosts an item is saved for, for showing to agents. */
 export function allowedHostsFor(item) {
     const hosts = [];
     for (const u of item.uris) {
-        if (u.match === MATCH_REGEX || u.match === MATCH_NEVER)
+        if (u.match === 4 || u.match === 5)
             continue;
-        const host = hostOf(u.uri);
+        const host = parseWebUri(u.uri)?.hostname.toLowerCase();
         if (host && !hosts.includes(host))
             hosts.push(host);
     }
     return hosts;
 }
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
-/**
- * A saved host covers itself and its subdomains. A leading "www." is dropped
- * first, so www.amazon.com also covers amazon.com and signin.amazon.com.
- */
-export function hostBase(host) {
-    const h = host.toLowerCase();
-    return h.startsWith("www.") ? h.slice(4) : h;
+/** Does one rule allow this page? Shared with the in-page check in pagejs.ts, which mirrors it. */
+export function ruleAllows(rule, page) {
+    if (rule.type === "domain")
+        return page.hostname === rule.base || page.hostname.endsWith(`.${rule.base}`);
+    if (rule.type === "host")
+        return page.host === rule.host;
+    if (rule.type === "prefix")
+        return page.href.startsWith(rule.url);
+    return page.href === rule.url;
 }
-/** May an item saved for `allowedHosts` be typed into the page at `pageUrl`? */
-export function hostAllowed(pageUrl, allowedHosts) {
+/** May a login with these rules be typed into the page at `pageUrl`? */
+export function urlAllowed(pageUrl, rules) {
     let url;
     try {
         url = new URL(pageUrl);
@@ -81,18 +124,20 @@ export function hostAllowed(pageUrl, allowedHosts) {
     catch {
         return false;
     }
-    const host = url.hostname.toLowerCase();
-    if (url.protocol !== "https:" && !(url.protocol === "http:" && LOCAL_HOSTS.has(host)))
+    const hostname = url.hostname.toLowerCase();
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && LOCAL_HOSTS.has(hostname)))
         return false;
-    return allowedHosts.some(saved => {
-        const base = hostBase(saved);
-        return base.includes(".") || LOCAL_HOSTS.has(base) ? host === base || host.endsWith(`.${base}`) : false;
-    });
+    const page = { href: url.href, host: url.host.toLowerCase(), hostname };
+    return rules.some(rule => ruleAllows(rule, page));
 }
-/** True when the item sits in the Ask first folder. */
+/** True when the item sits in Ask first, a folder nested in it, or a folder this computer can't see. */
 export function needsConfirmation(item, folders) {
     if (!item.folderId)
         return false;
     const folder = folders.find(f => f.id === item.folderId);
-    return folder !== undefined && normalizeItemName(folder.name) === normalizeItemName(ASK_FIRST_FOLDER);
+    if (!folder)
+        return true;
+    const name = normalizeItemName(folder.name);
+    const ask = normalizeItemName(ASK_FIRST_FOLDER);
+    return name === ask || name.startsWith(`${ask}/`);
 }

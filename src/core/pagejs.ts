@@ -9,6 +9,8 @@
  * the generated code.
  */
 
+import type { LoginRule } from "./vault-match.js";
+
 /** Embed a user string safely inside generated JS. */
 function lit(value: string): string {
   return JSON.stringify(value);
@@ -104,8 +106,8 @@ export function evalWrapperExpr(userExpression: string): string {
 }
 
 export interface LoginFillInput {
-  /** Hosts the login is saved for; the page must be one of them (or a subdomain) over https. */
-  allowedHosts: string[];
+  /** Where the login may be typed (see vault-match.ts); checked again here, at the moment of typing. */
+  rules: LoginRule[];
   username: string;
   password: string;
   /** Optional CSS selectors when the page's fields can't be found automatically. */
@@ -115,26 +117,32 @@ export interface LoginFillInput {
 
 /**
  * Type a saved login into the page. Built for vault sign-in, so it differs
- * from fillExpr in three ways:
- *   - it re-checks the page's site inside the page, at the moment of typing,
- *     so a redirect after the caller's own check can't receive the login;
+ * from fillExpr:
+ *   - it must run in an isolated world (CDP) or sandbox (BiDi), where the
+ *     page's own scripts can't patch the built-ins it uses or read its source;
+ *   - it re-checks the page's site at the moment of typing, mirroring
+ *     vault-match.ts, so a redirect after the caller's check gets nothing;
  *   - the password only ever goes into an <input type="password">;
  *   - the result says which fields were filled and never echoes a value.
  * Fills whatever is on the page, so two-step logins (email, then password)
  * take one call per step.
  */
 export function loginFillExpr(input: LoginFillInput): string {
-  const bases = input.allowedHosts.map(h => (h.toLowerCase().startsWith("www.") ? h.slice(4) : h).toLowerCase());
   const userSel = input.usernameSelector === undefined ? "null" : lit(input.usernameSelector);
   const passSel = input.passwordSelector === undefined ? "null" : lit(input.passwordSelector);
   return assertParses(
     `JSON.stringify((() => {
       const local = ["localhost", "127.0.0.1", "[::1]", "::1"];
-      const host = String(location.hostname).toLowerCase();
-      const secure = location.protocol === "https:" || (location.protocol === "http:" && local.includes(host));
-      const bases = ${JSON.stringify(bases)};
-      const siteOk = secure && bases.some((b) => (b.includes(".") || local.includes(b)) && (host === b || host.endsWith("." + b)));
-      if (!siteOk) return { ok: false, code: "site_mismatch", site: location.host };
+      const hostname = String(location.hostname).toLowerCase();
+      const host = String(location.host).toLowerCase();
+      const href = String(location.href);
+      const secure = location.protocol === "https:" || (location.protocol === "http:" && local.includes(hostname));
+      const rules = ${JSON.stringify(input.rules)};
+      const allows = (r) => r.type === "domain" ? (hostname === r.base || hostname.endsWith("." + r.base))
+        : r.type === "host" ? host === r.host
+        : r.type === "prefix" ? href.startsWith(r.url)
+        : r.type === "exact" ? href === r.url : false;
+      if (!secure || !rules.some(allows)) return { ok: false, code: "site_mismatch", site: location.host };
       const usable = (el) => {
         if (!el || el.disabled || el.readOnly) return false;
         const r = el.getBoundingClientRect();
@@ -155,19 +163,27 @@ export function loginFillExpr(input: LoginFillInput): string {
         pw = inputs.find((el) => typeOf(el) === "password") || null;
       }
       const textish = inputs.filter((el) => ["text", "email", "tel"].includes(typeOf(el)));
+      const byAutocomplete = (list) => list.filter((el) => /username|email/i.test(el.autocomplete || ""));
+      const byName = (list) => list.filter((el) => /user|email|login|account/i.test((el.name || "") + " " + (el.id || "")));
       let user = null;
       if (userSel !== null) {
         user = document.querySelector(userSel);
         if (!user) return { ok: false, code: "selector_not_found", field: "username" };
-      } else {
-        // With a password field on the page, only look inside its own form, so a
-        // header search box is never mistaken for the username.
-        const scope = pw ? (pw.form ? textish.filter((el) => el.form === pw.form) : []) : textish;
-        user = scope.find((el) => /username|email/i.test(el.autocomplete || ""))
+      } else if (pw) {
+        // Only look inside the password's own form, so a header search box is never the username.
+        const scope = pw.form ? textish.filter((el) => el.form === pw.form) : [];
+        user = byAutocomplete(scope)[0]
           || scope.find((el) => typeOf(el) === "email")
-          || scope.find((el) => /user|email|login|account/i.test((el.name || "") + " " + (el.id || "")))
-          || (pw ? scope.filter((el) => el.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING).pop() : undefined)
+          || byName(scope)[0]
+          || scope.filter((el) => el.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING).pop()
           || null;
+      } else {
+        // First step of a two-step login: take a field only when exactly one looks like the username.
+        const auto = byAutocomplete(textish);
+        const named = byName(textish);
+        const pick = auto.length ? auto : named.length ? named : textish.filter((el) => typeOf(el) === "email");
+        if (pick.length > 1) return { ok: false, code: "ambiguous_username_field" };
+        user = pick[0] || null;
       }
       const set = (el, v) => {
         el.focus();

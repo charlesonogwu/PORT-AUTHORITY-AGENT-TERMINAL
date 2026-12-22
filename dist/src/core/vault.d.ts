@@ -5,10 +5,12 @@ import { type SecretStoreKind } from "./secure-store.js";
  * lane's browser so the agent never sees the password.
  *
  * Each computer is connected once with `setupVault`. That logs in with the
- * account's API key, unlocks with the master password, and keeps only the
+ * account's API key, unlocks with the master password, and keeps the
  * resulting device session key in this computer's secure store, so the vault
- * reopens by itself after a restart. The master password and API key are
- * not kept.
+ * reopens by itself after a restart. PortPilot never stores the master
+ * password. The Bitwarden CLI itself keeps the API key in its data file
+ * (~/.portpilot/vault/bw/data.json, readable by this user) because it needs
+ * it to renew its sign-in; `disconnectVault` logs out and removes it.
  */
 export { VaultError } from "./bitwarden-cli.js";
 export type { VaultErrorCode } from "./bitwarden-cli.js";
@@ -31,7 +33,7 @@ export interface VaultEntry {
 /** The two page abilities sign-in needs; PageController provides both. */
 export interface FillTarget {
     tabs(): Promise<PageTab[]>;
-    evalInternalJson(expression: string, tabId?: string): Promise<unknown>;
+    evalIsolatedJson(expression: string, tabId?: string): Promise<unknown>;
 }
 export declare function vaultStatus(): Promise<VaultStatus>;
 export interface SetupInput {
@@ -67,5 +69,7 @@ export interface AddItemInput {
 }
 /** Save a new login. Username and password come from files and reach bw only on stdin. */
 export declare function addVaultItem(input: AddItemInput): Promise<VaultEntry>;
+/** Disconnect this computer: sign out of Bitwarden, which also removes its saved API key, and forget the session. */
+export declare function disconnectVault(): Promise<void>;
 /** Forget this computer's session so it stays locked until setup runs again. */
 export declare function lockVault(): Promise<void>;

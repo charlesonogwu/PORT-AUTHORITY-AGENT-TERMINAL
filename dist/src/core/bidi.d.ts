@@ -34,7 +34,7 @@ export declare class BidiClient {
      * Evaluate an expression that RETURNS A JSON STRING (see pagejs.ts) and
      * parse it. Page exceptions surface as BidiError with the page's message.
      */
-    evalJson(contextId: string, expression: string): Promise<unknown>;
+    evalJson(contextId: string, expression: string, sandbox?: string): Promise<unknown>;
     /** PNG screenshot of a context, as base64. */
     screenshot(contextId: string): Promise<string>;
     close(): void;

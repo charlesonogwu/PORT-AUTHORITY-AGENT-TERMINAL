@@ -9,7 +9,7 @@
  *   - Calls are serialized with a lock file, because several agents' PortPilot
  *     servers share one Bitwarden data file.
  */
-export type VaultErrorCode = "bw_missing" | "not_set_up" | "locked" | "setup_failed" | "bw_failed" | "bad_input" | "item_not_found" | "ambiguous_item" | "not_a_login" | "no_site" | "needs_confirmation" | "site_mismatch" | "no_login_fields" | "selector_not_found" | "not_a_password_field" | "duplicate_item";
+export type VaultErrorCode = "bw_missing" | "not_set_up" | "locked" | "setup_failed" | "bw_failed" | "bad_input" | "item_not_found" | "ambiguous_item" | "not_a_login" | "no_site" | "needs_confirmation" | "site_mismatch" | "no_login_fields" | "selector_not_found" | "not_a_password_field" | "ambiguous_username_field" | "duplicate_item";
 export declare class VaultError extends Error {
     readonly code: VaultErrorCode;
     readonly details?: Record<string, unknown> | undefined;

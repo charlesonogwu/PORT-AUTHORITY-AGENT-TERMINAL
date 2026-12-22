@@ -16,7 +16,7 @@ COMMANDS:
                                 No match: stop. Ambiguous: ask. Never create a replacement.
                                 Local metadata is exposed to the requesting agent, contains no
                                 credentials, and does not prove current authentication.
-  vault status|list|setup|add|sign-in|lock
+  vault status|list|setup|add|sign-in|lock|disconnect
                                 Sign in from a Bitwarden vault without showing the password
                   setup   --master-password-file <f> --client-id-file <f> --client-secret-file <f>
                   add     --name "John's Amazon" --url <site> --username-file <f> --password-file <f>

@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import {
   ASK_FIRST_FOLDER,
   allowedHostsFor,
-  hostAllowed,
+  loginRulesFor,
   needsConfirmation,
   normalizeItemName,
   selectVaultItem,
+  urlAllowed,
   type VaultItem,
 } from "../src/core/vault-match.js";
 
@@ -19,6 +20,9 @@ function item(overrides: Partial<VaultItem> = {}): VaultItem {
     ...overrides,
   };
 }
+
+const allowed = (pageUrl: string, uri: string, match: number | null = null) =>
+  urlAllowed(pageUrl, loginRulesFor(item({ uris: [{ uri, match }] })));
 
 // ── item names ──────────────────────────────────────────────────────────────
 
@@ -51,58 +55,88 @@ test("selectVaultItem rejects a blank request", () => {
 
 // ── which sites an item may fill ───────────────────────────────────────────
 
-test("allowedHostsFor takes hosts from http(s) URIs and bare domains", () => {
+test("allowedHostsFor lists hosts from http(s) URIs and bare domains, for display", () => {
   const hosts = allowedHostsFor(item({ uris: [
     { uri: "https://www.amazon.com/ap/signin", match: null },
     { uri: "amazon.co.uk", match: null },
     { uri: "androidapp://com.amazon.mShop", match: null },
+    { uri: "https://never.example.com", match: 5 },
   ] }));
   assert.deepEqual(hosts, ["www.amazon.com", "amazon.co.uk"]);
 });
 
-test("allowedHostsFor skips URIs set to never match or to a regex", () => {
-  const hosts = allowedHostsFor(item({ uris: [
+test("loginRulesFor skips regex, never and non-web URIs", () => {
+  assert.deepEqual(loginRulesFor(item({ uris: [
     { uri: "https://a.example.com", match: 5 },
     { uri: "^https://b\\.example\\.com", match: 4 },
-    { uri: "https://c.example.com", match: 1 },
-  ] }));
-  assert.deepEqual(hosts, ["c.example.com"]);
+    { uri: "androidapp://com.example", match: null },
+  ] })), []);
 });
 
-test("hostAllowed accepts the saved host and its subdomains over https", () => {
-  assert.equal(hostAllowed("https://www.amazon.com/ap/signin?x=1", ["amazon.com"]), true);
-  assert.equal(hostAllowed("https://amazon.com/", ["amazon.com"]), true);
+test("default and Domain matching cover the saved host and its subdomains over https", () => {
+  assert.equal(allowed("https://www.amazon.com/ap/signin?x=1", "amazon.com"), true);
+  assert.equal(allowed("https://amazon.com/", "amazon.com", 0), true);
+  assert.equal(allowed("https://signin.amazon.com/", "https://www.amazon.com"), true, "www. covers the bare domain");
+  assert.equal(allowed("https://amazon.com/", "https://www.amazon.com"), true);
 });
 
-test("hostAllowed lets a www. URI cover the bare domain and its other subdomains", () => {
-  assert.equal(hostAllowed("https://signin.amazon.com/", ["www.amazon.com"]), true);
-  assert.equal(hostAllowed("https://amazon.com/", ["www.amazon.com"]), true);
+test("Domain matching rejects lookalike and parent domains", () => {
+  assert.equal(allowed("https://amazon.com.evil.io/", "amazon.com"), false);
+  assert.equal(allowed("https://evilamazon.com/", "amazon.com"), false);
+  assert.equal(allowed("https://com/", "amazon.com"), false);
+  assert.equal(allowed("https://bank.example.com/", "https://login.bank.example.com"), false);
 });
 
-test("hostAllowed rejects lookalike and parent domains", () => {
-  assert.equal(hostAllowed("https://amazon.com.evil.io/", ["amazon.com"]), false);
-  assert.equal(hostAllowed("https://evilamazon.com/", ["amazon.com"]), false);
-  assert.equal(hostAllowed("https://com/", ["amazon.com"]), false);
-  assert.equal(hostAllowed("https://bank.example.com/", ["login.bank.example.com"]), false);
+test("www. never widens a login to a shared suffix like gov.uk", () => {
+  assert.equal(allowed("https://www.gov.uk/sign-in", "https://www.gov.uk"), true);
+  assert.equal(allowed("https://other-agency.gov.uk/", "https://www.gov.uk"), false);
+  assert.equal(allowed("https://evil.co.uk/", "https://www.co.uk"), false);
+  assert.deepEqual(loginRulesFor(item({ uris: [{ uri: "co.uk", match: null }] })), [], "a bare shared suffix is never a site");
 });
 
-test("hostAllowed requires https except on this computer", () => {
-  assert.equal(hostAllowed("http://www.amazon.com/", ["amazon.com"]), false);
-  assert.equal(hostAllowed("http://localhost:3000/login", ["localhost"]), true);
-  assert.equal(hostAllowed("http://127.0.0.1:8080/", ["127.0.0.1"]), true);
+test("Host matching needs the exact host and port", () => {
+  assert.equal(allowed("https://example.com/login", "https://example.com", 1), true);
+  assert.equal(allowed("https://user.example.com/", "https://example.com", 1), false);
+  assert.equal(allowed("https://example.com:8443/", "https://example.com", 1), false);
+  assert.equal(allowed("https://example.com:8443/x", "https://example.com:8443", 1), true);
 });
 
-test("hostAllowed refuses everything when the item has no sites", () => {
-  assert.equal(hostAllowed("https://www.amazon.com/", []), false);
-  assert.equal(hostAllowed("not a url", ["amazon.com"]), false);
+test("Starts with and Exact matching compare the whole URL", () => {
+  assert.equal(allowed("https://example.com/login?next=1", "https://example.com/login", 2), true);
+  assert.equal(allowed("https://x.example.com/login", "https://example.com/login", 2), false);
+  assert.equal(allowed("https://example.com/login", "https://example.com/login", 3), true);
+  assert.equal(allowed("https://example.com/login?x", "https://example.com/login", 3), false);
+});
+
+test("https is required except on this computer", () => {
+  assert.equal(allowed("http://www.amazon.com/", "amazon.com"), false);
+  assert.equal(allowed("http://localhost:3000/login", "http://localhost:3000"), true);
+  assert.equal(allowed("http://127.0.0.1:8080/", "127.0.0.1"), true);
+  assert.equal(allowed("http://example.com/login", "http://example.com/login", 3), false);
+});
+
+test("nothing is allowed without rules or with a broken URL", () => {
+  assert.equal(urlAllowed("https://www.amazon.com/", []), false);
+  assert.equal(allowed("not a url", "amazon.com"), false);
 });
 
 // ── the Ask first folder ───────────────────────────────────────────────────
 
-test("needsConfirmation is true only for items in the Ask first folder", () => {
-  const folders = [{ id: "f-ask", name: "ask first" }, { id: "f-shop", name: "Shopping" }];
+test("needsConfirmation covers Ask first and folders nested in it", () => {
+  const folders = [
+    { id: "f-ask", name: "ask first" },
+    { id: "f-banks", name: "Ask first/Banks" },
+    { id: "f-shop", name: "Shopping" },
+    { id: "f-like", name: "Ask firstly" },
+  ];
   assert.equal(ASK_FIRST_FOLDER, "Ask first");
   assert.equal(needsConfirmation(item({ folderId: "f-ask" }), folders), true);
+  assert.equal(needsConfirmation(item({ folderId: "f-banks" }), folders), true);
   assert.equal(needsConfirmation(item({ folderId: "f-shop" }), folders), false);
+  assert.equal(needsConfirmation(item({ folderId: "f-like" }), folders), false);
   assert.equal(needsConfirmation(item({ folderId: null }), folders), false);
+});
+
+test("needsConfirmation fails closed when the folder is unknown", () => {
+  assert.equal(needsConfirmation(item({ folderId: "f-missing" }), [{ id: "f-shop", name: "Shopping" }]), true);
 });

@@ -387,7 +387,9 @@ An agent then calls `vault_sign_in` with a lane and an exact item name such as `
 - types the password only into a visible `<input type="password">`, and returns which fields it filled, never the values;
 - requires `userConfirmed` for logins in the Bitwarden folder named **Ask first**.
 
-Each computer keeps only a Bitwarden device session key: DPAPI on Windows, the login Keychain on macOS, a file readable only by you on Linux. The master password and API key are read once during setup and not kept. `portpilot vault lock` forgets the session.
+Each computer keeps a Bitwarden device session key, so the vault reopens after restarts: DPAPI on Windows, the login Keychain on macOS, a file readable only by you on Linux. PortPilot never stores the master password. The Bitwarden CLI does keep the API key in its own data file (`~/.portpilot/vault/bw/data.json`, readable by your user) because it needs it to renew its sign-in; keep that folder out of shared backups. `portpilot vault lock` forgets the session; `portpilot vault disconnect` also signs out and removes the API key.
+
+Bitwarden's URI match settings are honoured: Default and Base domain allow the site and its subdomains (a leading `www.` is dropped, except where that would leave a shared suffix like `gov.uk`), Host needs the exact host and port, Starts with and Exact compare the whole URL, and Regular expression and Never are not used. Logins in **Ask first**, in folders nested under it (`Ask first/Banks`), or in a folder this computer can't see all need confirmation. Every sign-in syncs first, so a login moved into Ask first elsewhere is gated at once. The fill runs in an isolated script world, so the page's own scripts can't read it or tamper with its checks.
 
 Limits: an agent with shell access on the same computer could still read the vault while it is unlocked, or read a filled field with `page_eval`. Vault sign-in keeps passwords out of chats, logs and tool results in normal use; it is not a sandbox against a hostile agent.
 

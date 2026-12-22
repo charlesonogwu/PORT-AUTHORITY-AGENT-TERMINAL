@@ -42,8 +42,10 @@ function runWithInput(command: string, args: string[], input: string, timeoutMs 
       child.kill();
       reject(new SecretStoreError(`${command} timed out`));
     }, timeoutMs);
-    child.stdout.on("data", (d: Buffer) => { stdout += d.toString("utf8"); });
-    child.stderr.on("data", (d: Buffer) => { stderr += d.toString("utf8"); });
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (d: string) => { stdout += d; });
+    child.stderr.on("data", (d: string) => { stderr += d; });
     child.on("error", (err) => {
       clearTimeout(timer);
       reject(new SecretStoreError(`could not run ${command}: ${err.message}`));

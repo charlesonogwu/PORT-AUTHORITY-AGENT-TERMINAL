@@ -67,7 +67,7 @@ function runFill(expr: string, href: string, inputs: FakeInput[]): Record<string
     querySelectorAll: (sel: string) => (sel === "input" ? inputs : []),
     querySelector: (sel: string) => (sel.startsWith("#") ? inputs.find(e => e.id === sel.slice(1)) ?? null : null),
   };
-  const location = { protocol: url.protocol, hostname: url.hostname, host: url.host };
+  const location = { protocol: url.protocol, hostname: url.hostname, host: url.host, href: url.href };
   const getComputedStyle = () => ({ visibility: "visible", display: "block" });
   const Node = { DOCUMENT_POSITION_FOLLOWING: 4 };
   const HTMLInputElement = { prototype: inputProto };
@@ -78,7 +78,7 @@ function runFill(expr: string, href: string, inputs: FakeInput[]): Record<string
 const SECRET = "s3cret-\"quote'\n-pw";
 
 function fill(href: string, inputs: FakeInput[], extra: Partial<Parameters<typeof loginFillExpr>[0]> = {}) {
-  const expr = loginFillExpr({ allowedHosts: ["amazon.com"], username: "john@example.com", password: SECRET, ...extra });
+  const expr = loginFillExpr({ rules: [{ type: "domain", base: "amazon.com" }], username: "john@example.com", password: SECRET, ...extra });
   return runFill(expr, href, inputs);
 }
 
@@ -169,9 +169,33 @@ test("an item without a username fills only the password", () => {
   assert.equal(user._value, "");
 });
 
+test("host, prefix and exact rules are checked in the page too", () => {
+  const pass = () => new FakeInput({ type: "password" });
+  assert.equal(fill("https://user.example.com/", [pass()], { rules: [{ type: "host", host: "example.com" }] }).code, "site_mismatch");
+  assert.equal(fill("https://example.com:8443/", [pass()], { rules: [{ type: "host", host: "example.com:8443" }] }).ok, true);
+  assert.equal(fill("https://example.com/login?a=1", [pass()], { rules: [{ type: "prefix", url: "https://example.com/login" }] }).ok, true);
+  assert.equal(fill("https://example.com/other", [pass()], { rules: [{ type: "prefix", url: "https://example.com/login" }] }).code, "site_mismatch");
+  assert.equal(fill("https://example.com/login?a=1", [pass()], { rules: [{ type: "exact", url: "https://example.com/login" }] }).code, "site_mismatch");
+});
+
+test("without a password field, two likely username boxes are not guessed between", () => {
+  const login = new FakeInput({ id: "loginId", type: "text", name: "loginId", form: null });
+  const newsletter = new FakeInput({ id: "newsletter", type: "email", name: "email", form: { id: "footer" } });
+  assert.deepEqual(fill("https://amazon.com/", [login, newsletter]), { ok: false, code: "ambiguous_username_field" });
+  assert.equal(login._value, "");
+  assert.equal(newsletter._value, "");
+});
+
+test("without a password field, autocomplete=username wins over other boxes", () => {
+  const login = new FakeInput({ id: "user", type: "text", name: "user", autocomplete: "username" });
+  const newsletter = new FakeInput({ id: "newsletter", type: "email", name: "email", form: { id: "footer" } });
+  assert.deepEqual(fill("https://amazon.com/", [newsletter, login]), { ok: true, filled: ["username"] });
+  assert.equal(login._value, "john@example.com");
+});
+
 test("hostile values stay string literals", () => {
   const hostile = `'"\`\\); location.href='x'; //\n$\{x\}`;
-  const expr = loginFillExpr({ allowedHosts: [hostile], username: hostile, password: hostile, usernameSelector: hostile });
+  const expr = loginFillExpr({ rules: [{ type: "domain", base: hostile }, { type: "exact", url: hostile }], username: hostile, password: hostile, usernameSelector: hostile });
   assert.doesNotThrow(() => new Function(`return (${expr});`));
   assert.ok(expr.includes(JSON.stringify(hostile)));
 });

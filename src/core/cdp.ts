@@ -169,9 +169,9 @@ export class CdpClient {
     throw new CdpError(`navigation to ${url} did not reach readyState=complete within ${NAV_TIMEOUT_MS}ms`);
   }
 
-  /** Runtime.evaluate returning the raw returnByValue value. */
-  private async evalRaw(expression: string): Promise<unknown> {
-    const result = await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  /** Runtime.evaluate returning the raw returnByValue value, in the page's world or the given context. */
+  private async evalRaw(expression: string, contextId?: number): Promise<unknown> {
+    const result = await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, ...(contextId === undefined ? {} : { contextId }) });
     const details = result.exceptionDetails as { text?: string; exception?: { description?: string } } | undefined;
     if (details) {
       throw new CdpError(`page JavaScript threw: ${details.exception?.description ?? details.text ?? "unknown error"}`);
@@ -185,6 +185,24 @@ export class CdpClient {
     if (typeof value !== "string") {
       throw new CdpError(`expected a JSON string from the page, got ${JSON.stringify(value)?.slice(0, 120)}`);
     }
+    return JSON.parse(value);
+  }
+
+  /**
+   * Evaluate a JSON-string expression in a fresh isolated world on the main
+   * frame. The page's own scripts share the DOM but not the globals, so they
+   * can't patch the built-ins the expression uses or read its source. If the
+   * frame navigates first, the world is gone and the evaluate fails.
+   */
+  async evalJsonIsolated(expression: string, worldName: string): Promise<unknown> {
+    const tree = await this.send("Page.getFrameTree");
+    const frameId = (tree.frameTree as { frame?: { id?: string } } | undefined)?.frame?.id;
+    if (!frameId) throw new CdpError("could not find the page's main frame");
+    const world = await this.send("Page.createIsolatedWorld", { frameId, worldName, grantUniveralAccess: false });
+    const contextId = world.executionContextId;
+    if (typeof contextId !== "number") throw new CdpError("Chrome did not create an isolated world");
+    const value = await this.evalRaw(expression, contextId);
+    if (typeof value !== "string") throw new CdpError("expected a JSON string from the isolated world");
     return JSON.parse(value);
   }
 

@@ -1,7 +1,7 @@
 import { ParsedArgs, flagBool, flagString } from "./args.js";
 import { openPageController, type PageController } from "../core/pagecontrol.js";
 import { resolveLaneSelector } from "../core/registry.js";
-import { VaultError, addVaultItem, listVaultItems, lockVault, setupVault, signInFromVault, vaultStatus } from "../core/vault.js";
+import { VaultError, addVaultItem, disconnectVault, listVaultItems, lockVault, setupVault, signInFromVault, vaultStatus } from "../core/vault.js";
 
 /**
  * `portpilot vault <status|list|setup|add|sign-in|lock>`.
@@ -9,7 +9,7 @@ import { VaultError, addVaultItem, listVaultItems, lockVault, setupVault, signIn
  */
 
 export const VAULT_USAGE =
-  "usage: portpilot vault <status|list|setup|add|sign-in|lock>\n" +
+  "usage: portpilot vault <status|list|setup|add|sign-in|lock|disconnect>\n" +
   "  setup   --master-password-file <f> --client-id-file <f> --client-secret-file <f> [--server <url>]\n" +
   "  add     --name \"John's Amazon\" --url <https://site> --username-file <f> --password-file <f> [--folder \"Ask first\"]\n" +
   "  sign-in --lane-id <PPID> --item \"John's Amazon\" [--tab <ref>] [--user-confirmed] [--username-selector <css>] [--password-selector <css>]\n";
@@ -92,6 +92,10 @@ async function run(ctx: VaultCliContext, sub: string | undefined): Promise<void>
     }
     case "sign-in":
       return signIn(ctx);
+    case "disconnect":
+      await disconnectVault();
+      print(ctx, {}, "This computer is signed out of the vault, and the Bitwarden CLI's saved API key is removed.");
+      return;
     case "lock":
       await lockVault();
       print(ctx, {}, "This computer's vault is locked. Run portpilot vault setup to reconnect it.");

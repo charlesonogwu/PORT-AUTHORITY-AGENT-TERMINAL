@@ -128,10 +128,11 @@ export class BidiClient {
      * Evaluate an expression that RETURNS A JSON STRING (see pagejs.ts) and
      * parse it. Page exceptions surface as BidiError with the page's message.
      */
-    async evalJson(contextId, expression) {
+    async evalJson(contextId, expression, sandbox) {
         const result = await this.send("script.evaluate", {
             expression,
-            target: { context: contextId },
+            // A sandbox is a separate realm: the page's scripts can't patch its built-ins.
+            target: sandbox ? { context: contextId, sandbox } : { context: contextId },
             awaitPromise: true,
         });
         if (result.type === "exception") {
