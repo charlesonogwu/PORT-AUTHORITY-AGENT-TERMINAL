@@ -10,6 +10,7 @@ import {
   disconnectVault,
   listVaultItems,
   lockVault,
+  connectVault,
   setupVault,
   signInFromVault,
   vaultStatus,
@@ -35,12 +36,10 @@ async function withFakeBw<T>(fn: (ctx: { home: string; statePath: string; log: (
   return withTempHome(async (home) => {
     const statePath = join(home, "fake-bw-state.json");
     await writeFile(statePath, JSON.stringify({
-      status: "unauthenticated",
       email: "agents@example.com",
       masterPassword: MASTER,
       clientId: CLIENT_ID,
       clientSecret: CLIENT_SECRET,
-      session: null,
       items: [
         login("i-amazon-john", "John's Amazon", "https://www.amazon.com/ap/signin", AMAZON_PW),
         login("i-amazon-tyler", "Tyler's Amazon", "https://www.amazon.com", "tyler-pw"),
@@ -128,7 +127,7 @@ test("setup logs in with the API key, unlocks, and keeps secrets out of argv", a
     assert.equal(unlockCall.env.BW_PASSWORD, MASTER);
     for (const e of entries) {
       assert.equal(e.env.BW_NOINTERACTION, "true");
-      assert.equal(e.env.BITWARDENCLI_APPDATA_DIR, join(home, "vault", "bw"));
+      assert.ok(e.env.BITWARDENCLI_APPDATA_DIR!.startsWith(join(home, "vault")), "bw only ever uses PortPilot's own folder");
       if (e.args[0] !== "login") assert.equal(e.env.BW_CLIENTSECRET, null, "the API key is only given to login");
       if (e.args[0] !== "unlock") assert.equal(e.env.BW_PASSWORD, null, "the master password is only given to unlock");
     }
@@ -256,17 +255,72 @@ test("a login moved into Ask first on another device is gated at once", async ()
   });
 });
 
-test("setup with a new API key signs out the old one first", async () => {
-  await withFakeBw(async ({ files, log, statePath }) => {
+test("setup with a new API key replaces the old sign-in", async () => {
+  await withFakeBw(async ({ home, files, statePath }) => {
     await setUp(files);
+    const before = await fileSecretStore(join(home, "vault", "session.key")).get();
     const state = JSON.parse(await readFile(statePath, "utf8"));
     state.clientSecret = "rotated-secret";
     await writeFile(statePath, JSON.stringify(state));
     await writeFile(files.clientSecret!, "rotated-secret");
     const status = await setUp(files);
     assert.equal(status.state, "ready");
-    const commands = (await log()).map(e => e.args[0]);
-    assert.ok(commands.lastIndexOf("logout") < commands.lastIndexOf("login"), "logout comes before the new login");
+    assert.notEqual(await fileSecretStore(join(home, "vault", "session.key")).get(), before);
+    assert.equal((await signInFromVault(fakePage("https://www.amazon.com/"), { item: "John's Amazon" })).item, "John's Amazon");
+  });
+});
+
+test("a failed setup leaves a working connection alone", async () => {
+  await withFakeBw(async ({ files }) => {
+    await setUp(files);
+    await writeFile(files.master!, "typo-master-pw");
+    await assert.rejects(setUp(files), (err: unknown) => err instanceof VaultError && err.code === "setup_failed");
+    await writeFile(files.clientSecret!, "typo-secret");
+    await assert.rejects(setUp(files), (err: unknown) => err instanceof VaultError && err.code === "setup_failed");
+    assert.equal((await vaultStatus()).state, "ready");
+    assert.equal((await signInFromVault(fakePage("https://www.amazon.com/"), { item: "John's Amazon" })).item, "John's Amazon");
+  });
+});
+
+test("setup uses the given server, and goes back to bitwarden.com without one", async () => {
+  await withFakeBw(async ({ home, files }) => {
+    const server = async () => (JSON.parse(await readFile(join(home, "vault", "bw", "fake-login.json"), "utf8")) as { server: string | null }).server;
+    await setupVault({ masterPasswordFile: files.master!, clientIdFile: files.clientId!, clientSecretFile: files.clientSecret!, serverUrl: "https://vault.bitwarden.eu" });
+    assert.equal(await server(), "https://vault.bitwarden.eu");
+    await setUp(files);
+    assert.equal(await server(), null);
+  });
+});
+
+test("setup can take the secrets directly, for the hidden prompt", async () => {
+  await withFakeBw(async ({ log }) => {
+    const status = await connectVault({ masterPassword: MASTER, clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });
+    assert.equal(status.state, "ready");
+    assertNoSecretsInArgv(await log());
+  });
+});
+
+test("with Bitwarden unreachable, sign-in uses the last copy and says so", async () => {
+  await withFakeBw(async ({ files, statePath }) => {
+    await setUp(files);
+    const state = JSON.parse(await readFile(statePath, "utf8"));
+    state.syncError = "fetch failed: getaddrinfo ENOTFOUND api.bitwarden.com";
+    await writeFile(statePath, JSON.stringify(state));
+    const result = await signInFromVault(fakePage("https://www.amazon.com/"), { item: "John's Amazon" });
+    assert.equal(result.stale, true);
+    assert.ok(result.lastSync && !Number.isNaN(Date.parse(result.lastSync)));
+  });
+});
+
+test("a sync failure that isn't a network problem stops sign-in", async () => {
+  await withFakeBw(async ({ files, statePath }) => {
+    await setUp(files);
+    const state = JSON.parse(await readFile(statePath, "utf8"));
+    state.syncError = "Invalid API key: the key was revoked.";
+    await writeFile(statePath, JSON.stringify(state));
+    const page = fakePage("https://www.amazon.com/");
+    await assert.rejects(signInFromVault(page, { item: "John's Amazon" }), (err: unknown) => err instanceof VaultError && err.code === "bw_failed");
+    assert.equal(page.expressions.length, 0, "nothing is typed from a copy that may be out of date");
   });
 });
 

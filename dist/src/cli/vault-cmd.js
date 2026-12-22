@@ -1,12 +1,15 @@
 import { flagBool, flagString } from "./args.js";
 import { openPageController } from "../core/pagecontrol.js";
 import { resolveLaneSelector } from "../core/registry.js";
-import { VaultError, addVaultItem, disconnectVault, listVaultItems, lockVault, setupVault, signInFromVault, vaultStatus } from "../core/vault.js";
+import { VaultError, addVaultItem, connectVault, disconnectVault, listVaultItems, lockVault, setupVault, signInFromVault, vaultStatus } from "../core/vault.js";
+import { PromptError, readHidden } from "./prompt.js";
 /**
- * `portpilot vault <status|list|setup|add|sign-in|lock>`.
- * Secrets are only ever read from files named by flags, never from flag values.
+ * `portpilot vault <status|list|setup|add|sign-in|lock|disconnect>`.
+ * Secrets are read from files named by flags, or for setup typed into a
+ * hidden prompt; never from flag values, which shells keep in their history.
  */
 export const VAULT_USAGE = "usage: portpilot vault <status|list|setup|add|sign-in|lock|disconnect>\n" +
+    "  setup   [--server <url>]   (asks for the API key and master password; typing is hidden)\n" +
     "  setup   --master-password-file <f> --client-id-file <f> --client-secret-file <f> [--server <url>]\n" +
     "  add     --name \"John's Amazon\" --url <https://site> --username-file <f> --password-file <f> [--folder \"Ask first\"]\n" +
     "  sign-in --lane-id <PPID> --item \"John's Amazon\" [--tab <ref>] [--user-confirmed] [--username-selector <css>] [--password-selector <css>]\n";
@@ -40,10 +43,43 @@ async function signIn(ctx) {
             ...(usernameSelector ? { usernameSelector } : {}),
             ...(passwordSelector ? { passwordSelector } : {}),
         });
-        print(ctx, result, `Filled ${result.filled.join(" and ")} for "${result.item}" on ${result.site}.`);
+        print(ctx, { ...result }, `Filled ${result.filled.join(" and ")} for "${result.item}" on ${result.site}.`);
     }
     finally {
         await page?.close();
+    }
+}
+const SETUP_FILE_FLAGS = ["master-password-file", "client-id-file", "client-secret-file"];
+/** Setup from files when they're given, otherwise from a hidden prompt in this terminal. */
+async function setup(ctx) {
+    const server = flagString(ctx.args, "server")?.trim();
+    const serverUrl = server ? { serverUrl: server } : {};
+    if (SETUP_FILE_FLAGS.some(flag => flagString(ctx.args, flag) !== undefined)) {
+        return setupVault({
+            masterPasswordFile: required(ctx, "master-password-file"),
+            clientIdFile: required(ctx, "client-id-file"),
+            clientSecretFile: required(ctx, "client-secret-file"),
+            ...serverUrl,
+        });
+    }
+    if (!process.stdin.isTTY) {
+        throw new VaultError("bad_input", "setup asks for the API key and master password, so run it in a terminal window, or pass --master-password-file, --client-id-file and --client-secret-file");
+    }
+    const ask = (question) => readHidden(question, process.stdin, ctx.stderr);
+    try {
+        ctx.stderr.write("Connect this computer to the PortPilot vault.\n" +
+            "The API key is in the Bitwarden web vault: Settings > Security > Keys > View API key.\n" +
+            "Nothing you type is shown or saved; paste with right-click or Ctrl+V, then press Enter.\n\n");
+        const clientId = await ask("client_id: ");
+        const clientSecret = await ask("client_secret: ");
+        const masterPassword = await ask("Master password: ");
+        ctx.stderr.write("Connecting...\n");
+        return await connectVault({ clientId, clientSecret, masterPassword, ...serverUrl });
+    }
+    catch (err) {
+        if (err instanceof PromptError)
+            throw new VaultError("bad_input", err.message);
+        throw err;
     }
 }
 async function run(ctx, sub) {
@@ -59,13 +95,7 @@ async function run(ctx, sub) {
             return;
         }
         case "setup": {
-            const server = flagString(ctx.args, "server");
-            const s = await setupVault({
-                masterPasswordFile: required(ctx, "master-password-file"),
-                clientIdFile: required(ctx, "client-id-file"),
-                clientSecretFile: required(ctx, "client-secret-file"),
-                ...(server ? { serverUrl: server } : {}),
-            });
+            const s = await setup(ctx);
             print(ctx, { ...s }, `This computer is connected to the vault${s.email ? ` as ${s.email}` : ""}. It will reopen by itself after restarts.`);
             return;
         }

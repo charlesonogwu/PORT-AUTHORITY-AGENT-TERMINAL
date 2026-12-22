@@ -1,6 +1,7 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { VaultError, bwEncode, bwFailure, parseBwJson, resolveBw, runBw, vaultDir } from "./bitwarden-cli.js";
+import { VaultError, bwDataDir, bwEncode, bwFailure, parseBwJson, resolveBw, runBw, vaultDir, withBwLock } from "./bitwarden-cli.js";
+import { renameWithRetry } from "./lockfile.js";
 import { loginFillExpr } from "./pagejs.js";
 import { pickTab } from "./pagecontrol.js";
 import { defaultSecretStore } from "./secure-store.js";
@@ -12,7 +13,9 @@ import { allowedHostsFor, loginRulesFor, needsConfirmation, normalizeItemName, s
  * Each computer is connected once with `setupVault`. That logs in with the
  * account's API key, unlocks with the master password, and keeps the
  * resulting device session key in this computer's secure store, so the vault
- * reopens by itself after a restart. PortPilot never stores the master
+ * reopens by itself after a restart. Setup signs in to a fresh Bitwarden
+ * data folder and swaps it in only once that worked, so a typo or an outage
+ * never disconnects a computer that was working. PortPilot never stores the master
  * password. The Bitwarden CLI itself keeps the API key in its data file
  * (~/.portpilot/vault/bw/data.json, readable by this user) because it needs
  * it to renew its sign-in; `disconnectVault` logs out and removes it.
@@ -53,14 +56,22 @@ async function lastSyncAt() {
         return 0;
     }
 }
-/** Sync, but carry on with the last copy if Bitwarden can't be reached. */
-async function syncIfReachable(session) {
+/**
+ * Sync, but if Bitwarden can't be reached, carry on with the last synced copy
+ * and say so. Any other failure (a revoked key, a broken CLI) stops here:
+ * the local copy may be out of date in ways that matter, such as a login
+ * moved into Ask first on another device.
+ */
+async function syncIfReachable(session, force) {
     try {
-        await sync(session, true);
+        await sync(session, force);
+        return {};
     }
     catch (err) {
-        if (err instanceof VaultError && (err.code === "not_set_up" || err.code === "locked"))
+        if (!(err instanceof VaultError) || err.code !== "offline")
             throw err;
+        const last = await lastSyncAt();
+        return { stale: true, ...(last ? { lastSync: new Date(last).toISOString() } : {}) };
     }
 }
 async function sync(session, force) {
@@ -118,8 +129,15 @@ function toEntry(item, folders) {
 }
 export async function vaultStatus() {
     const kind = store().kind;
-    if (!(await resolveBw()))
-        return { bwInstalled: false, state: "not_set_up", store: kind };
+    try {
+        if (!(await resolveBw()))
+            return { bwInstalled: false, state: "not_set_up", store: kind };
+    }
+    catch (err) {
+        if (err instanceof VaultError && err.code === "bw_missing")
+            return { bwInstalled: false, state: "not_set_up", store: kind, problem: err.message };
+        throw err;
+    }
     const session = await store().get();
     const status = await bwStatus(session);
     const state = status.status === "unauthenticated" ? "not_set_up" : session && status.status === "unlocked" ? "ready" : "locked";
@@ -132,33 +150,83 @@ export async function vaultStatus() {
         ...(last ? { lastSync: new Date(last).toISOString() } : {}),
     };
 }
+async function pathExists(path) {
+    return access(path).then(() => true, () => false);
+}
+/** Put a freshly signed-in data folder in place of the live one, keeping the live one if the move fails. */
+async function swapInDataDir(fresh) {
+    const live = bwDataDir();
+    const old = `${live}.old-${process.pid}`;
+    await withBwLock(async () => {
+        await rm(old, { recursive: true, force: true });
+        const hadLive = await pathExists(live);
+        if (hadLive)
+            await renameWithRetry(live, old);
+        try {
+            await renameWithRetry(fresh, live);
+        }
+        catch {
+            if (hadLive)
+                await renameWithRetry(old, live).catch(() => undefined);
+            throw new VaultError("setup_failed", "couldn't switch this computer to the new sign-in; the old one is kept");
+        }
+    });
+    await rm(old, { recursive: true, force: true }).catch(() => undefined);
+}
+function setupFailure(step, result, rejected) {
+    const failure = bwFailure(step, result);
+    return failure.code === "offline"
+        ? new VaultError("setup_failed", `Bitwarden couldn't be reached, so nothing changed on this computer; check the internet connection and try again`)
+        : new VaultError("setup_failed", rejected);
+}
 /** Connect this computer to the vault. The files are read once and nothing in them is kept. */
 export async function setupVault(input) {
-    const master = await readSecretFile(input.masterPasswordFile, "master password", false);
-    const clientId = await readSecretFile(input.clientIdFile, "API key client_id", true);
-    const clientSecret = await readSecretFile(input.clientSecretFile, "API key client_secret", true);
-    // Start from a clean sign-in, so a new API key, another account or a new server all take effect.
-    if ((await bwStatus()).status !== "unauthenticated")
-        await logOut();
-    if (input.serverUrl) {
-        const c = await runBw({ args: ["config", "server", input.serverUrl] });
-        if (c.code !== 0)
-            throw new VaultError("setup_failed", "Bitwarden didn't accept that server address");
+    return connectVault({
+        masterPassword: await readSecretFile(input.masterPasswordFile, "master password", false),
+        clientId: await readSecretFile(input.clientIdFile, "API key client_id", true),
+        clientSecret: await readSecretFile(input.clientSecretFile, "API key client_secret", true),
+        ...(input.serverUrl ? { serverUrl: input.serverUrl } : {}),
+    });
+}
+/** Connect this computer with secrets already in memory, such as from a hidden terminal prompt. Nothing is kept but the session. */
+export async function connectVault(input) {
+    const master = input.masterPassword;
+    const clientId = input.clientId.trim();
+    const clientSecret = input.clientSecret.trim();
+    if (!master || !clientId || !clientSecret)
+        throw new VaultError("bad_input", "setup needs the master password, client_id and client_secret");
+    if (!(await resolveBw()))
+        throw new VaultError("bw_missing", "the Bitwarden CLI isn't installed on this computer; install it with: npm install -g @bitwarden/cli");
+    // A fresh data folder starts on bitwarden.com with nobody signed in, so a new
+    // API key, another account, or dropping --server all take effect.
+    const fresh = join(vaultDir(), `bw-setup-${process.pid}-${Date.now().toString(36)}`);
+    let session;
+    try {
+        await mkdir(fresh, { recursive: true, mode: 0o700 });
+        if (input.serverUrl) {
+            const c = await runBw({ args: ["config", "server", input.serverUrl], dataDir: fresh });
+            if (c.code !== 0)
+                throw new VaultError("setup_failed", "Bitwarden didn't accept that server address");
+        }
+        const login = await runBw({ args: ["login", "--apikey"], env: { BW_CLIENTID: clientId, BW_CLIENTSECRET: clientSecret }, dataDir: fresh });
+        if (login.code !== 0)
+            throw setupFailure("signing in", login, "Bitwarden rejected the API key; copy client_id and client_secret again from Settings > Security > Keys");
+        const unlock = await runBw({ args: ["unlock", "--passwordenv", "BW_PASSWORD", "--raw"], env: { BW_PASSWORD: master }, dataDir: fresh });
+        session = unlock.stdout.trim();
+        if (unlock.code !== 0 || !SESSION_FORMAT.test(session))
+            throw setupFailure("unlocking", unlock, "Bitwarden rejected the master password");
+        await swapInDataDir(fresh);
     }
-    const login = await runBw({ args: ["login", "--apikey"], env: { BW_CLIENTID: clientId, BW_CLIENTSECRET: clientSecret } });
-    if (login.code !== 0)
-        throw new VaultError("setup_failed", "Bitwarden rejected the API key; copy client_id and client_secret again from Settings > Security > Keys");
-    const unlock = await runBw({ args: ["unlock", "--passwordenv", "BW_PASSWORD", "--raw"], env: { BW_PASSWORD: master } });
-    const session = unlock.stdout.trim();
-    if (unlock.code !== 0 || !SESSION_FORMAT.test(session))
-        throw new VaultError("setup_failed", "Bitwarden rejected the master password");
+    finally {
+        await rm(fresh, { recursive: true, force: true }).catch(() => undefined);
+    }
     await store().set(session);
     await sync(session, true);
     return vaultStatus();
 }
 export async function listVaultItems() {
     const session = await requireSession();
-    await sync(session, false);
+    await syncIfReachable(session, false);
     const [items, folders] = [await loadItems(session), await loadFolders(session)];
     return items.filter(i => i.type === BW_TYPE_LOGIN).map(i => toEntry(i, folders)).sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -175,11 +243,10 @@ async function findItem(session, name) {
     return selection.item;
 }
 const PAGE_CODES = new Set(["site_mismatch", "no_login_fields", "selector_not_found", "not_a_password_field", "ambiguous_username_field"]);
-/** Type a saved login into the page. Returns which fields were filled; never a secret. */
 export async function signInFromVault(page, input) {
     const session = await requireSession();
     // Always sync first: the login may be new, or just moved into Ask first on another device.
-    await syncIfReachable(session);
+    const freshness = await syncIfReachable(session, true);
     const item = await findItem(session, input.item);
     if (item.type !== BW_TYPE_LOGIN)
         throw new VaultError("not_a_login", `"${item.name}" isn't a login item`);
@@ -217,7 +284,7 @@ export async function signInFromVault(page, input) {
         };
         throw new VaultError(code, why[code]);
     }
-    return { item: item.name, site: new URL(tab.url).hostname, filled: result.filled ?? [] };
+    return { item: item.name, site: new URL(tab.url).hostname, filled: result.filled ?? [], ...freshness };
 }
 async function folderIdFor(session, name) {
     const found = (await loadFolders(session)).find(f => normalizeItemName(f.name) === normalizeItemName(name));

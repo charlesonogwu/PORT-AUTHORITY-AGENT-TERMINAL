@@ -1,7 +1,8 @@
 import { ParsedArgs } from "./args.js";
 /**
- * `portpilot vault <status|list|setup|add|sign-in|lock>`.
- * Secrets are only ever read from files named by flags, never from flag values.
+ * `portpilot vault <status|list|setup|add|sign-in|lock|disconnect>`.
+ * Secrets are read from files named by flags, or for setup typed into a
+ * hidden prompt; never from flag values, which shells keep in their history.
  */
 export declare const VAULT_USAGE: string;
 interface VaultCliContext {

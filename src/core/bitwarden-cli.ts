@@ -3,7 +3,7 @@ import { access, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { platform } from "node:os";
-import { withLock } from "./lockfile.js";
+import { acquireLock, withLock } from "./lockfile.js";
 import { portpilotHome } from "./paths.js";
 
 /**
@@ -24,6 +24,7 @@ export type VaultErrorCode =
   | "locked"
   | "setup_failed"
   | "bw_failed"
+  | "offline"
   | "bad_input"
   | "item_not_found"
   | "ambiguous_item"
@@ -48,11 +49,24 @@ export function vaultDir(): string {
   return join(portpilotHome(), "vault");
 }
 
+/** The Bitwarden CLI's own data folder for PortPilot. */
+export function bwDataDir(): string {
+  return join(vaultDir(), "bw");
+}
+
 const BW_TIMEOUT_MS = 90_000;
 /** Secret variables a child must never inherit from whoever started PortPilot. */
 const SECRET_ENV = ["BW_SESSION", "BW_PASSWORD", "BW_CLIENTID", "BW_CLIENTSECRET"];
 
 interface BwCommand { command: string; prefix: string[] }
+
+const INSTALL_HINT = "install it with: npm install -g @bitwarden/cli";
+const SNAP_MESSAGE = `the Bitwarden CLI from snap can't use PortPilot's folder (~/.portpilot) because snap confines it; ${INSTALL_HINT}, and remove the snap or put npm's bw first on the PATH`;
+
+/** A snap install runs confined and can't reach ~/.portpilot, so it can't be used. */
+function isSnap(path: string, real: string): boolean {
+  return path.startsWith("/snap/") || real.startsWith("/snap/") || real === "/usr/bin/snap";
+}
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -63,7 +77,7 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-async function commandFor(path: string): Promise<BwCommand | undefined> {
+async function commandFor(path: string): Promise<BwCommand | "snap" | undefined> {
   if (!(await exists(path))) return undefined;
   // npm's Windows shim (bw.cmd) can't be spawned without a shell, so run its script with Node.
   if (path.toLowerCase().endsWith(".cmd")) {
@@ -73,20 +87,27 @@ async function commandFor(path: string): Promise<BwCommand | undefined> {
   // Resolve only to spot a JS entry point. Otherwise run the path as found:
   // snap and Volta shims pick the program from the name they were called by.
   const real = await realpath(path);
+  if (isSnap(path, real)) return "snap";
   return /\.[cm]?js$/i.test(real) ? { command: process.execPath, prefix: [real] } : { command: path, prefix: [] };
 }
 
-/** Find `bw`: PORTPILOT_BW if set, else the PATH. */
+/**
+ * Find `bw`: PORTPILOT_BW if set, else the PATH. Undefined if it isn't
+ * installed; throws if the only one found is a snap, which can't work.
+ */
 export async function resolveBw(): Promise<BwCommand | undefined> {
   const override = process.env.PORTPILOT_BW?.trim();
-  if (override) return commandFor(override);
-  const names = platform() === "win32" ? ["bw.exe", "bw.cmd"] : ["bw"];
-  for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
-    for (const name of names) {
-      const found = await commandFor(join(dir, name));
-      if (found) return found;
-    }
+  const candidates = override
+    ? [override]
+    : (process.env.PATH ?? "").split(delimiter).filter(Boolean)
+      .flatMap(dir => (platform() === "win32" ? ["bw.exe", "bw.cmd"] : ["bw"]).map(name => join(dir, name)));
+  let sawSnap = false;
+  for (const path of candidates) {
+    const found = await commandFor(path);
+    if (found === "snap") sawSnap = true;
+    else if (found) return found;
   }
+  if (sawSnap) throw new VaultError("bw_missing", SNAP_MESSAGE);
   return undefined;
 }
 
@@ -96,6 +117,8 @@ export interface BwRun {
   /** Extra variables for this one call, such as BW_PASSWORD for unlock. */
   env?: Record<string, string>;
   input?: string;
+  /** Bitwarden's data folder for this call; setup signs in to a fresh one first. Defaults to bwDataDir(). */
+  dataDir?: string;
 }
 
 export interface BwResult { stdout: string; stderr: string; code: number }
@@ -104,7 +127,7 @@ function spawnBw(bw: BwCommand, run: BwRun): Promise<BwResult> {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const key of SECRET_ENV) delete env[key];
   Object.assign(env, {
-    BITWARDENCLI_APPDATA_DIR: join(vaultDir(), "bw"),
+    BITWARDENCLI_APPDATA_DIR: run.dataDir ?? bwDataDir(),
     BW_NOINTERACTION: "true",
     NODE_NO_WARNINGS: "1",
     ...(run.session ? { BW_SESSION: run.session } : {}),
@@ -135,31 +158,58 @@ function spawnBw(bw: BwCommand, run: BwRun): Promise<BwResult> {
   });
 }
 
-/** Remove the lock if the process that took it no longer exists (it crashed mid-call). */
-async function reclaimDeadLock(lockFile: string): Promise<void> {
+/** True if the lock names a process that no longer exists (it crashed mid-call). */
+async function holderIsGone(lockFile: string): Promise<boolean> {
   let pid: unknown;
   try {
     pid = (JSON.parse(await readFile(lockFile, "utf8")) as { pid?: unknown }).pid;
   } catch {
-    return;
+    return false;
   }
-  if (typeof pid !== "number" || pid === process.pid) return;
+  if (typeof pid !== "number" || pid === process.pid) return false;
   try {
     process.kill(pid, 0);
+    return false;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ESRCH") await rm(lockFile, { force: true });
+    return (err as NodeJS.ErrnoException).code === "ESRCH";
   }
+}
+
+/**
+ * Remove a crashed holder's lock without waiting for it to go stale. Several
+ * waiters can see the same dead holder, so only one at a time may remove it,
+ * and it checks again first: by then another waiter may have removed it and a
+ * live process taken the lock anew.
+ */
+async function reclaimDeadLock(lockFile: string): Promise<void> {
+  if (!(await holderIsGone(lockFile))) return;
+  let release: () => Promise<void>;
+  try {
+    release = await acquireLock(`${lockFile}.reclaim`, { timeoutMs: 1_000, staleMs: 10_000 });
+  } catch {
+    return; // Another waiter is reclaiming it; the normal wait handles the rest.
+  }
+  try {
+    if (await holderIsGone(lockFile)) await rm(lockFile, { force: true });
+  } finally {
+    await release();
+  }
+}
+
+/** Hold the vault lock, which every `bw` call and the setup folder swap take. Keep `fn` short: it must finish within BW_TIMEOUT_MS. */
+export async function withBwLock<T>(fn: () => Promise<T>): Promise<T> {
+  await mkdir(vaultDir(), { recursive: true, mode: 0o700 });
+  const lockFile = join(vaultDir(), "bw.lock");
+  await reclaimDeadLock(lockFile);
+  // A live holder finishes or times out within BW_TIMEOUT_MS, so the lock goes stale just after that, before waiters give up.
+  return withLock(lockFile, fn, { staleMs: BW_TIMEOUT_MS + 5_000, timeoutMs: BW_TIMEOUT_MS + 15_000 });
 }
 
 /** Run one `bw` command under the vault lock. */
 export async function runBw(run: BwRun): Promise<BwResult> {
   const bw = await resolveBw();
-  if (!bw) throw new VaultError("bw_missing", "the Bitwarden CLI isn't installed on this computer; install it with: npm install -g @bitwarden/cli");
-  await mkdir(vaultDir(), { recursive: true, mode: 0o700 });
-  const lockFile = join(vaultDir(), "bw.lock");
-  await reclaimDeadLock(lockFile);
-  // A live holder finishes or times out within BW_TIMEOUT_MS, so the lock goes stale just after that, before waiters give up.
-  return withLock(lockFile, () => spawnBw(bw, run), { staleMs: BW_TIMEOUT_MS + 5_000, timeoutMs: BW_TIMEOUT_MS + 15_000 });
+  if (!bw) throw new VaultError("bw_missing", `the Bitwarden CLI isn't installed on this computer; ${INSTALL_HINT}`);
+  return withBwLock(() => spawnBw(bw, run));
 }
 
 /** A short, secret-free reason from bw's stderr. Never include stdout: it can hold vault data. */
@@ -168,9 +218,13 @@ export function bwReason(result: BwResult): string {
   return line.slice(0, 200);
 }
 
-/** Map a failed call to the right error: not logged in, locked, or a plain failure. */
+/** What bw (Node's fetch underneath) prints when it can't reach the server. */
+const NETWORK_FAILURE = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|fetch failed|failed to fetch|socket hang up|network ?error/i;
+
+/** Map a failed call to the right error: not logged in, locked, offline, or a plain failure. */
 export function bwFailure(what: string, result: BwResult): VaultError {
   const reason = bwReason(result);
+  if (NETWORK_FAILURE.test(result.stderr)) return new VaultError("offline", `${what}: Bitwarden couldn't be reached (${reason})`);
   if (/not logged in/i.test(reason)) return new VaultError("not_set_up", `${what}: this computer isn't connected to the vault yet; run portpilot vault setup`);
   if (/locked/i.test(reason)) return new VaultError("locked", `${what}: this computer's vault is locked; run portpilot vault setup to unlock it again`);
   return new VaultError("bw_failed", `${what}: ${reason}`);

@@ -148,9 +148,15 @@ export function loginFillExpr(input) {
           || null;
       } else {
         // First step of a two-step login: take a field only when exactly one looks like the username.
-        const auto = byAutocomplete(textish);
-        const named = byName(textish);
-        const pick = auto.length ? auto : named.length ? named : textish.filter((el) => typeOf(el) === "email");
+        // autocomplete="username" is the site naming its login box; anything weaker (an email
+        // box, a name like "email") could just as well be a newsletter signup, so all of those
+        // count together and two or more means asking for a selector instead of guessing.
+        const marked = textish.filter((el) => /(^|\\s)username(\\s|$)/i.test(el.autocomplete || ""));
+        const pick = marked.length ? marked : Array.from(new Set([
+          ...byAutocomplete(textish),
+          ...byName(textish),
+          ...textish.filter((el) => typeOf(el) === "email"),
+        ]));
         if (pick.length > 1) return { ok: false, code: "ambiguous_username_field" };
         user = pick[0] || null;
       }

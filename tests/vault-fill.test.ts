@@ -193,6 +193,25 @@ test("without a password field, autocomplete=username wins over other boxes", ()
   assert.equal(login._value, "john@example.com");
 });
 
+test("without a password field, a newsletter box with autocomplete=email is not the username", () => {
+  const login = new FakeInput({ id: "loginId", type: "text", name: "loginId", form: null });
+  const newsletter = new FakeInput({ id: "nl", type: "email", name: "subscribe", autocomplete: "email", form: { id: "footer" } });
+  assert.deepEqual(fill("https://amazon.com/", [login, newsletter]), { ok: false, code: "ambiguous_username_field" });
+  assert.equal(newsletter._value, "");
+});
+
+test("without a password field, two autocomplete=username boxes are not guessed between", () => {
+  const a = new FakeInput({ id: "a", type: "text", autocomplete: "username" });
+  const b = new FakeInput({ id: "b", type: "text", autocomplete: "username", form: { id: "other" } });
+  assert.deepEqual(fill("https://amazon.com/", [a, b]), { ok: false, code: "ambiguous_username_field" });
+});
+
+test("without a password field, one email box alone is filled", () => {
+  const email = new FakeInput({ id: "identifierId", type: "email", autocomplete: "email" });
+  assert.deepEqual(fill("https://amazon.com/", [email]), { ok: true, filled: ["username"] });
+  assert.equal(email._value, "john@example.com");
+});
+
 test("hostile values stay string literals", () => {
   const hostile = `'"\`\\); location.href='x'; //\n$\{x\}`;
   const expr = loginFillExpr({ rules: [{ type: "domain", base: hostile }, { type: "exact", url: hostile }], username: hostile, password: hostile, usernameSelector: hostile });

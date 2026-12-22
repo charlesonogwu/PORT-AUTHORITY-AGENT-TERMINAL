@@ -175,6 +175,12 @@ export class CdpClient {
      * frame. The page's own scripts share the DOM but not the globals, so they
      * can't patch the built-ins the expression uses or read its source. If the
      * frame navigates first, the world is gone and the evaluate fails.
+     *
+     * This addresses the world by its numeric id rather than the uniqueContextId
+     * from Runtime.executionContextCreated, because getting that event needs
+     * Runtime.enable, which sign-in pages' bot checks detect. If a navigation in
+     * the moment between the two calls let a new page reuse the id, the
+     * expression still re-checks the site before typing anything.
      */
     async evalJsonIsolated(expression, worldName) {
         const tree = await this.send("Page.getFrameTree");

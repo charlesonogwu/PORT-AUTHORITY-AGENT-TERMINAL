@@ -1,11 +1,15 @@
 /**
  * A stand-in for the Bitwarden CLI, used by tests/vault.test.ts.
  *
- * State lives in the JSON file named by FAKE_BW_STATE. Every call is appended
+ * The account's vault lives in the JSON file named by FAKE_BW_STATE. This
+ * computer's sign-in (logged in or not, session, server) lives in the data
+ * folder named by BITWARDENCLI_APPDATA_DIR, as with the real CLI, so moving
+ * that folder moves the sign-in. Every call is appended
  * to FAKE_BW_STATE + ".log" with its arguments, stdin and which secret
  * environment variables were set, so tests can prove secrets never reach argv.
  */
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 interface FakeItem {
   id: string;
@@ -16,21 +20,33 @@ interface FakeItem {
 }
 
 interface FakeState {
-  status: "unauthenticated" | "locked" | "unlocked";
   email: string;
   masterPassword: string;
   clientId: string;
   clientSecret: string;
-  session: string | null;
   items: FakeItem[];
   /** Items that only appear after `bw sync`, as if added on another device. */
   pendingItems?: FakeItem[];
   folders: Array<{ id: string; name: string }>;
   syncCount: number;
+  /** When set, `bw sync` fails with this message, like an outage or a revoked key. */
+  syncError?: string;
+}
+
+interface FakeAccount {
+  status: "unauthenticated" | "locked" | "unlocked";
+  session: string | null;
+  server: string | null;
 }
 
 const statePath = process.env.FAKE_BW_STATE!;
 const state = JSON.parse(readFileSync(statePath, "utf8")) as FakeState;
+const appDir = process.env.BITWARDENCLI_APPDATA_DIR!;
+mkdirSync(appDir, { recursive: true });
+const accountPath = join(appDir, "fake-login.json");
+const account: FakeAccount = existsSync(accountPath)
+  ? JSON.parse(readFileSync(accountPath, "utf8")) as FakeAccount
+  : { status: "unauthenticated", session: null, server: null };
 const args = process.argv.slice(2);
 const stdin = (() => {
   try { return process.stdin.isTTY ? "" : readFileSync(0, "utf8"); } catch { return ""; }
@@ -49,7 +65,10 @@ appendFileSync(`${statePath}.log`, JSON.stringify({
   },
 }) + "\n");
 
-function save(): void { writeFileSync(statePath, JSON.stringify(state)); }
+function save(): void {
+  writeFileSync(statePath, JSON.stringify(state));
+  writeFileSync(accountPath, JSON.stringify(account));
+}
 function out(value: unknown): never {
   process.stdout.write(typeof value === "string" ? value : JSON.stringify(value));
   process.exit(0);
@@ -59,49 +78,57 @@ function fail(message: string): never {
   process.exit(1);
 }
 function unlocked(): boolean {
-  return state.status !== "unauthenticated" && state.session !== null && process.env.BW_SESSION === state.session;
+  return account.status !== "unauthenticated" && account.session !== null && process.env.BW_SESSION === account.session;
 }
 function requireUnlocked(): void {
-  if (state.status === "unauthenticated") fail("You are not logged in.");
+  if (account.status === "unauthenticated") fail("You are not logged in.");
   if (!unlocked()) fail("Vault is locked.");
 }
 
 const [command, sub] = args;
 switch (command) {
   case "status":
-    out({ serverUrl: null, lastSync: null, userEmail: state.status === "unauthenticated" ? undefined : state.email, status: state.status === "unauthenticated" ? "unauthenticated" : unlocked() ? "unlocked" : "locked" });
+    out({ serverUrl: account.server, lastSync: null, userEmail: account.status === "unauthenticated" ? undefined : state.email, status: account.status === "unauthenticated" ? "unauthenticated" : unlocked() ? "unlocked" : "locked" });
+    break;
+  case "config":
+    if (sub !== "server" || !args[2]) fail("only config server <url> is faked");
+    if (account.status !== "unauthenticated") fail("Logout required before server config update.");
+    account.server = args[2];
+    save();
+    out("Saved setting `config`.");
     break;
   case "login":
     if (!args.includes("--apikey")) fail("only --apikey login is faked");
     if (process.env.BW_CLIENTID !== state.clientId || process.env.BW_CLIENTSECRET !== state.clientSecret) fail("client_id or client_secret is incorrect. Try again.");
-    state.status = "locked";
+    account.status = "locked";
     save();
     out("You are logged in!");
     break;
   case "unlock": {
-    if (state.status === "unauthenticated") fail("You are not logged in.");
+    if (account.status === "unauthenticated") fail("You are not logged in.");
     if (!args.includes("--passwordenv") || process.env.BW_PASSWORD !== state.masterPassword) fail("Invalid master password.");
-    state.session = `sess${Date.now().toString(36)}+/=`;
-    state.status = "unlocked";
+    account.session = `sess${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}+/=`;
+    account.status = "unlocked";
     save();
-    out(state.session);
+    out(account.session);
     break;
   }
   case "logout":
-    if (state.status === "unauthenticated") fail("You are not logged in.");
-    state.status = "unauthenticated";
-    state.session = null;
+    if (account.status === "unauthenticated") fail("You are not logged in.");
+    account.status = "unauthenticated";
+    account.session = null;
     save();
     out("You have logged out.");
     break;
   case "lock":
-    state.session = null;
-    state.status = "locked";
+    account.session = null;
+    account.status = "locked";
     save();
     out("Your vault is locked.");
     break;
   case "sync":
     requireUnlocked();
+    if (state.syncError) fail(state.syncError);
     state.syncCount += 1;
     for (const pending of state.pendingItems ?? []) {
       // An item edited elsewhere replaces the local copy; a new one is added.

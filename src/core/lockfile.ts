@@ -1,4 +1,4 @@
-import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 /**
@@ -53,9 +53,9 @@ async function reclaimIfStale(lockPath: string, staleMs: number): Promise<boolea
     try {
       parsed = JSON.parse(raw) as { at?: number };
     } catch {
-      // Unparseable lock — treat as stale.
+      // Empty or half-written: its holder may have just created it. Judge it by the file's age below.
     }
-    const at = typeof parsed.at === "number" ? parsed.at : 0;
+    const at = typeof parsed.at === "number" ? parsed.at : (await stat(lockPath)).mtimeMs;
     if (Date.now() - at > staleMs) {
       await rm(lockPath, { force: true });
       return true;

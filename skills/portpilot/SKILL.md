@@ -40,7 +40,7 @@ When the user asks you to sign in with a saved login ("sign in to John's Amazon"
 1. Call `vault_status`. If it isn't `ready`, stop and tell the user this computer needs `portpilot vault setup`; don't try another way.
 2. Call `vault_list` and find the item whose name matches what the user said. If no name matches exactly, or several could, ask the user which one. Never guess between "John's Amazon" and "Tyler's Amazon".
 3. Open the browser for that person: use their saved login browser if `find_saved_login` has one, otherwise `open` with a sessionId for that account (for example `t3-<thread>-johns-amazon`), so different people's accounts never share a browser. Go to the site's sign-in page.
-4. Call `vault_sign_in` with the lane's `laneId` and the exact item name. It fills only what is on the page and does not submit, so click Continue, Next or Sign in yourself. Two-step logins need one call per step.
+4. Call `vault_sign_in` with the lane's `laneId` and the exact item name. It fills only what is on the page and does not submit, so click Continue, Next or Sign in yourself. Two-step logins need one call per step. If the result has `stale: true`, Bitwarden couldn't be reached and the login came from the last sync (`lastSync`); tell the user.
 5. Items marked Ask first (banks, main email) fail with `needs_confirmation`. Ask the user in chat whether to sign in to that item now. Only after they say yes, call again with `userConfirmed: true`. A yes covers this one sign-in, not later ones.
 6. After signing in, check the page shows the expected account before doing anything else. Signing in is not permission to buy, pay, transfer money or change settings; ask for those as usual.
 
