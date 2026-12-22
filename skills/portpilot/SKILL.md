@@ -46,7 +46,7 @@ When the user asks you to sign in with a saved login ("sign in to John's Amazon"
 
 When a service has several accounts ("Tyler's Supabase", "Work Supabase"), `vault_list` shows the `projects` each one is used for. If the user names a project instead of an account, use the login that lists it; if none or several do, ask. After you create a project in an account, or see it there while signed in, save it with `vault_link_project` (`remove: true` when it is deleted or moved). The list is only what agents and the user recorded, so check the account itself before relying on it. Store project names only, never keys, passwords or connection strings.
 
-Codes texted or emailed by the site, CAPTCHAs and app approvals still need the user. Never read password fields back with `page_eval`, `page_text` or screenshots, and never put a password in chat, files or commands. If the user offers a password in chat, tell them to save it in Bitwarden instead, or use `portpilot vault add` with files they write privately.
+If the site texts or emails a sign-in code, get to the page that asks for it, then ask the user for the code. Use the harness's private input box if it has one (`request_secret` in T3 Code), otherwise chat. Say which site and account it is for. Enter it right away, since codes expire in minutes, and delete any file it came in. Use a code only for the sign-in the user asked for. CAPTCHAs and approvals in a phone app still need the user. Never read password fields back with `page_eval`, `page_text` or screenshots, and never put a password in chat, files or commands. If the user offers a password in chat, tell them to save it in Bitwarden instead, or use `portpilot vault add` with files they write privately.
 
 ## Finish
 
