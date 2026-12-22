@@ -1,4 +1,4 @@
-// Usage: node import.mjs <portpilot root> [--no-open] <export.csv> [more.csv]
+// Usage: node import.mjs <portpilot root> [--no-open] [--leave-out=host,host] <export.csv> [more.csv]
 // Opens a page on this computer to choose which exported logins go into the vault.
 // Passwords are read from the files and handed to Bitwarden; they are never sent to the page or printed.
 import { createServer } from "node:http";
@@ -11,8 +11,9 @@ import { buildCandidates, buildImport, publicView, readExport } from "./lib.mjs"
 
 const args = process.argv.slice(2);
 const open = !args.includes("--no-open");
-const [root, ...files] = args.filter(a => a !== "--no-open").map(a => resolve(a));
-if (!root || files.length === 0) { console.error("usage: node import.mjs <portpilot root> [--no-open] <export.csv> [more.csv]"); process.exit(2); }
+const leaveOut = new Set(args.filter(a => a.startsWith("--leave-out=")).flatMap(a => a.slice(12).split(",")).map(h => h.trim().toLowerCase()).filter(Boolean));
+const [root, ...files] = args.filter(a => a !== "--no-open" && !a.startsWith("--leave-out=")).map(a => resolve(a));
+if (!root || files.length === 0) { console.error("usage: node import.mjs <portpilot root> [--no-open] [--leave-out=host,host] <export.csv> [more.csv]"); process.exit(2); }
 const core = f => import(pathToFileURL(join(root, "dist/src/core", f)).href);
 const { runBw, bwReason, parseBwJson, vaultDir } = await core("bitwarden-cli.js");
 const { defaultSecretStore } = await core("secure-store.js");
@@ -45,7 +46,10 @@ for (const file of files) {
 const before = await readVault().catch(err => fail(err.message));
 const askFolder = before.folders.find(f => f.name === ASK_FIRST_FOLDER);
 if (!askFolder) fail(`the vault has no "${ASK_FIRST_FOLDER}" folder`);
-const candidates = buildCandidates(logins, before.items.map(i => ({ name: i.name, username: i.username, hosts: allowedHostsFor(i) })));
+const found = buildCandidates(logins, before.items.map(i => ({ name: i.name, username: i.username, hosts: allowedHostsFor(i) })));
+const unknown = [...leaveOut].filter(h => !found.some(c => c.host === h));
+if (unknown.length) fail(`--leave-out has sites that are not in these files: ${unknown.join(", ")}`);
+const candidates = found.filter(c => !leaveOut.has(c.host));
 
 async function doImport(choices, deleteFiles) {
   const now = await readVault();
@@ -103,7 +107,7 @@ const server = createServer(async (req, res) => {
 });
 server.listen(0, "127.0.0.1", () => {
   const url = `http://127.0.0.1:${server.address().port}/${token}/`;
-  console.log(`${candidates.length} logins found. Choose what to import here: ${url}`);
+  console.log(`${candidates.length} logins found${leaveOut.size ? `, ${found.length - candidates.length} left out` : ""}. Choose what to import here: ${url}`);
   if (!open) return;
   const [cmd, a] = process.platform === "win32" ? ["rundll32", ["url.dll,FileProtocolHandler", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
   spawn(cmd, a, { stdio: "ignore", detached: true }).on("error", () => undefined).unref();
