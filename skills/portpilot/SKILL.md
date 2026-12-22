@@ -44,6 +44,8 @@ When the user asks you to sign in with a saved login ("sign in to John's Amazon"
 5. Items marked Ask first (banks, main email) fail with `needs_confirmation`. Ask the user in chat whether to sign in to that item now. Only after they say yes, call again with `userConfirmed: true`. A yes covers this one sign-in, not later ones.
 6. After signing in, check the page shows the expected account before doing anything else. Signing in is not permission to buy, pay, transfer money or change settings; ask for those as usual.
 
+When a service has several accounts ("Tyler's Supabase", "Work Supabase"), `vault_list` shows the `projects` each one is used for. If the user names a project instead of an account, use the login that lists it; if none or several do, ask. After you create a project in an account, or see it there while signed in, save it with `vault_link_project` (`remove: true` when it is deleted or moved). The list is only what agents and the user recorded, so check the account itself before relying on it. Store project names only, never keys, passwords or connection strings.
+
 Codes texted or emailed by the site, CAPTCHAs and app approvals still need the user. Never read password fields back with `page_eval`, `page_text` or screenshots, and never put a password in chat, files or commands. If the user offers a password in chat, tell them to save it in Bitwarden instead, or use `portpilot vault add` with files they write privately.
 
 ## Finish

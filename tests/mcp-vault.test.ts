@@ -32,7 +32,7 @@ test("MCP vault tools report state and errors with codes, never secrets", async 
       await server.connect(b);
       await client.connect(a);
       const names = (await client.listTools()).tools.map(t => t.name);
-      for (const tool of ["vault_status", "vault_list", "vault_sign_in"]) assert.ok(names.includes(tool), `${tool} is registered`);
+      for (const tool of ["vault_status", "vault_list", "vault_sign_in", "vault_link_project"]) assert.ok(names.includes(tool), `${tool} is registered`);
       const status = await call("vault_status", {});
       assert.equal(status.ok, true);
       assert.equal(status.state, "not_set_up");

@@ -1,10 +1,11 @@
 import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { VaultError, bwDataDir, bwEncode, bwFailure, parseBwJson, resolveBw, runBw, vaultDir, withBwLock } from "./bitwarden-cli.js";
-import { renameWithRetry } from "./lockfile.js";
+import { renameWithRetry, withLock } from "./lockfile.js";
 import { loginFillExpr } from "./pagejs.js";
 import { pickTab } from "./pagecontrol.js";
 import { defaultSecretStore } from "./secure-store.js";
+import { changeProjects, checkProjectName, projectsOf, withProjects } from "./vault-projects.js";
 import { allowedHostsFor, loginRulesFor, needsConfirmation, normalizeItemName, selectVaultItem, urlAllowed, } from "./vault-match.js";
 /**
  * Vault sign-in: logins live in Bitwarden, and PortPilot types them into a
@@ -106,6 +107,7 @@ function toFullItem(raw) {
         uris,
         username: raw.login?.username ?? "",
         password: raw.login?.password ?? "",
+        projects: projectsOf(raw.fields),
     };
 }
 async function loadItems(session) {
@@ -127,6 +129,7 @@ function toEntry(item, folders) {
         sites: allowedHostsFor(item),
         askFirst,
         ...(!askFirst && item.username ? { username: item.username } : {}),
+        ...(item.projects.length > 0 ? { projects: item.projects } : {}),
     };
 }
 export async function vaultStatus() {
@@ -292,7 +295,7 @@ export async function signInFromVault(page, input) {
         };
         throw new VaultError(code, why[code]);
     }
-    return { item: item.name, site: new URL(tab.url).hostname, filled: result.filled ?? [], ...freshness };
+    return { item: item.name, site: new URL(tab.url).hostname, filled: result.filled ?? [], ...(item.projects.length > 0 ? { projects: item.projects } : {}), ...freshness };
 }
 async function folderIdFor(session, name) {
     const found = (await loadFolders(session)).find(f => normalizeItemName(f.name) === normalizeItemName(name));
@@ -341,6 +344,31 @@ export async function addVaultItem(input) {
     const created = toFullItem(parseBwJson(r.stdout));
     await sync(session, true);
     return toEntry(created, await loadFolders(session));
+}
+/** Add a project to, or remove one from, the list saved with a login. Nothing else on the login changes. */
+export async function linkVaultProject(input) {
+    const project = checkProjectName(input.project);
+    const session = await requireSession();
+    // One change at a time on this computer, so two agents can't overwrite each other's project.
+    return withLock(join(vaultDir(), "projects.lock"), async () => {
+        // Edit the newest copy only: saving over an old one could undo a change made elsewhere.
+        await sync(session, true);
+        const item = await findItem(session, input.item);
+        if (item.type !== BW_TYPE_LOGIN)
+            throw new VaultError("not_a_login", `"${item.name}" isn't a login item`);
+        const folders = await loadFolders(session);
+        const projects = changeProjects(item.projects, project, input.remove === true);
+        if (projects === item.projects)
+            return toEntry(item, folders);
+        const current = await runBw({ args: ["get", "item", item.id], session });
+        if (current.code !== 0)
+            throw bwFailure("reading the login", current);
+        const raw = parseBwJson(current.stdout);
+        const r = await runBw({ args: ["edit", "item", item.id], session, input: bwEncode({ ...raw, fields: withProjects(raw.fields, projects) }) });
+        if (r.code !== 0)
+            throw bwFailure("saving the project", r);
+        return toEntry(toFullItem(parseBwJson(r.stdout)), folders);
+    }, { staleMs: 300_000, timeoutMs: 60_000 });
 }
 /**
  * Disconnect this computer: forget the session, and delete Bitwarden's data

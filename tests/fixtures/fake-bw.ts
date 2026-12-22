@@ -16,6 +16,7 @@ interface FakeItem {
   name: string;
   type: number;
   folderId: string | null;
+  fields?: Array<{ name: string | null; value: string | null; type: number }> | null;
   login?: { username?: string | null; password?: string | null; uris?: Array<{ uri: string; match: number | null }> };
 }
 
@@ -151,6 +152,23 @@ switch (command) {
     }
     fail(`unknown list ${sub}`);
     break;
+  case "get": {
+    requireUnlocked();
+    const found = sub === "item" ? state.items.find(it => it.id === args[2]) : undefined;
+    if (!found) fail("Not found.");
+    out(found);
+    break;
+  }
+  case "edit": {
+    requireUnlocked();
+    const at = sub === "item" ? state.items.findIndex(it => it.id === args[2]) : -1;
+    if (at < 0) fail("Not found.");
+    const edited = { ...JSON.parse(Buffer.from(stdin.trim(), "base64").toString("utf8")), id: args[2]! } as FakeItem;
+    state.items[at] = edited;
+    save();
+    out(edited);
+    break;
+  }
   case "create": {
     requireUnlocked();
     const raw = args[2] ?? stdin.trim();
