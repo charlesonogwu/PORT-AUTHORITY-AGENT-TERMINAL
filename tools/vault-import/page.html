@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Choose logins for the vault</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfaf7;--ink:#20231f;--mute:#676b63;--line:#dedbd2;--card:#fff;--go:#1f5c43;--warn:#8a4b08}
+@media(prefers-color-scheme:dark){:root{--bg:#161815;--ink:#ecebe5;--mute:#a0a399;--line:#33362f;--card:#1e211c;--go:#7cc7a2;--warn:#e5a55a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:32px 20px 120px}h1{font-size:26px;margin:0 0 6px}p{margin:0 0 10px;max-width:70ch}.mute{color:var(--mute)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:20px 0 10px}input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 10px}
+button{cursor:pointer}:focus-visible{outline:2px solid var(--go);outline-offset:1px}#q{flex:1;min-width:200px}
+table{width:100%;border-collapse:collapse}th{text-align:left;font-weight:600;padding:8px;border-bottom:1px solid var(--line)}td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+td:first-child{width:38%}td input{width:100%}tr.skip td{color:var(--mute)}.note{display:block;font-size:13px;color:var(--warn)}
+footer{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);padding:12px 20px}footer div{max-width:1100px;margin:auto;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+#go{background:var(--go);color:var(--bg);border-color:var(--go);font-weight:600}#go:disabled{opacity:.5}#msg{color:var(--warn)}
+@media(max-width:700px){thead{display:none}tr{display:block;padding:8px 0;border-bottom:1px solid var(--line)}td{display:block;border:0;width:auto!important;padding:3px 0}}
+</style>
+<main><h1>Choose logins for the vault</h1>
+<p>Passwords are not shown here and never leave this computer except into your Bitwarden vault. Notes and verification codes are left out.</p>
+<p><b>Agents can use</b>: any agent on your connected computers can sign in with it. <b>Ask first</b>: an agent needs your yes every time. <b>Skip</b>: not imported.</p>
+<p class="mute">Banks, email and similar start on Ask first. That list is a guess, so check it.</p>
+<div class="bar"><input id="q" type="search" placeholder="Filter by site, name or username" aria-label="Filter"><select id="f" aria-label="Show"><option value="">Show all</option><option value="use">Agents can use</option><option value="ask">Ask first</option><option value="skip">Skip</option></select><span class="mute">Set all shown to</span><button data-all="use">Agents can use</button><button data-all="ask">Ask first</button><button data-all="skip">Skip</button></div>
+<table><thead><tr><th>Name agents will use</th><th>Website</th><th>Username</th><th>From</th><th>Choice</th></tr></thead><tbody id="rows"></tbody></table></main>
+<footer><div><button id="go">Import</button><label><input type="checkbox" id="del" checked> Delete the exported password files afterwards</label><span id="msg" role="status"></span></div></footer>
+<script>
+const $=id=>document.getElementById(id),el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};let L=[];
+const label={use:"Agents can use",ask:"Ask first",skip:"Skip"};
+const shown=()=>{const q=$("q").value.toLowerCase(),f=$("f").value;return L.filter(l=>(!f||l.choice===f)&&(l.name+" "+l.host+" "+l.username).toLowerCase().includes(q))};
+function count(){const n=c=>L.filter(l=>l.choice===c).length;$("go").textContent=`Import ${n("use")+n("ask")} logins`;$("go").disabled=!(n("use")+n("ask"));$("msg").textContent=`${n("use")} agents can use, ${n("ask")} ask first, ${n("skip")} skipped`}
+function draw(){$("rows").replaceChildren(...shown().map(l=>{const tr=el("tr",{className:l.choice});const name=el("input",{value:l.name,maxLength:100});name.setAttribute("aria-label","Name");name.oninput=()=>l.name=name.value;
+const s=el("select",{},...Object.entries(label).map(([v,t])=>el("option",{value:v,textContent:t})));s.value=l.choice;s.setAttribute("aria-label","Choice for "+l.name);s.onchange=()=>{l.choice=s.value;tr.className=l.choice;count()};
+const site=el("td",{},l.host||"No website");const n=t=>site.append(el("span",{className:"note",textContent:t}));if(!l.host)n("PortPilot can't use a login without a web address");if(l.conflict)n("Saved with different passwords; keep the current one");if(l.already)n("Already in the vault");if(l.hasExtras)n("Has notes or a verification code, which stay behind");
+tr.append(el("td",{},name),site,el("td",{},l.username||"none"),el("td",{},l.sources.join(", ")),el("td",{},s));return tr}));count()}
+$("q").oninput=$("f").onchange=draw;for(const b of document.querySelectorAll("[data-all]"))b.onclick=()=>{for(const l of shown())l.choice=b.dataset.all;draw()};
+$("go").onclick=async()=>{$("go").disabled=true;$("msg").textContent="Importing. This can take a minute.";try{const r=await fetch("import",{method:"POST",body:JSON.stringify({deleteFiles:$("del").checked,choices:L.map(({id,name,choice})=>({id,name,choice}))})});const j=await r.json();if(!r.ok)throw Error(j.error);
+document.querySelector("main").replaceChildren(el("h1",{textContent:j.problem?"Import needs a look":"Import finished"}),el("p",{textContent:`${j.imported} logins are in the vault, ${j.askFirst} of them in Ask first.`}),el("p",{textContent:j.problem||(j.filesDeleted?"The exported password files were deleted.":"The exported password files are still on this computer. Delete them.")}),el("p",{textContent:"You can close this page."}));document.querySelector("footer").remove()}
+catch(e){$("go").disabled=false;$("msg").textContent=e.message==="Failed to fetch"?"The import tool has closed. Ask the agent to start it again.":e.message}};
+fetch("logins").then(r=>r.json()).then(j=>{L=j.logins;draw()});
+</script></html>
