@@ -1,5 +1,5 @@
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { VaultError, bwDataDir, bwEncode, bwFailure, parseBwJson, resolveBw, runBw, vaultDir, withBwLock } from "./bitwarden-cli.js";
 import { renameWithRetry } from "./lockfile.js";
 import { loginFillExpr } from "./pagejs.js";
@@ -77,7 +77,9 @@ async function syncIfReachable(session, force) {
 async function sync(session, force) {
     if (!force && Date.now() - (await lastSyncAt()) < SYNC_MAX_AGE_MS)
         return;
-    const r = await runBw({ args: ["sync"], session });
+    // Without --force, bw compares the server's revision date with this computer's clock. If the
+    // clock runs ahead, it skips real changes, such as a move into Ask first, and reports success.
+    const r = await runBw({ args: ["sync", "--force"], session });
     if (r.code !== 0)
         throw bwFailure("syncing the vault", r);
     await writeFile(statePath(), JSON.stringify({ lastSyncAt: Date.now() }), { mode: 0o600 });
@@ -153,22 +155,29 @@ export async function vaultStatus() {
 async function pathExists(path) {
     return access(path).then(() => true, () => false);
 }
-/** Put a freshly signed-in data folder in place of the live one, keeping the live one if the move fails. */
-async function swapInDataDir(fresh) {
+/** Put a freshly signed-in data folder and its session in place of the live ones. If either can't be saved, both live ones stay. */
+async function switchTo(fresh, session) {
     const live = bwDataDir();
     const old = `${live}.old-${process.pid}`;
     await withBwLock(async () => {
         await rm(old, { recursive: true, force: true });
         const hadLive = await pathExists(live);
+        // An unreadable old session can't be put back, but it shouldn't block a new setup either.
+        const oldSession = await store().get().catch(() => undefined);
         if (hadLive)
             await renameWithRetry(live, old);
         try {
             await renameWithRetry(fresh, live);
+            await store().set(session);
         }
-        catch {
+        catch (err) {
+            await rm(live, { recursive: true, force: true }).catch(() => undefined);
             if (hadLive)
                 await renameWithRetry(old, live).catch(() => undefined);
-            throw new VaultError("setup_failed", "couldn't switch this computer to the new sign-in; the old one is kept");
+            if (oldSession)
+                await store().set(oldSession).catch(() => undefined);
+            const reason = err instanceof Error ? err.message : String(err);
+            throw new VaultError("setup_failed", `couldn't save the new sign-in on this computer, so nothing was changed: ${reason}`);
         }
     });
     await rm(old, { recursive: true, force: true }).catch(() => undefined);
@@ -215,12 +224,11 @@ export async function connectVault(input) {
         session = unlock.stdout.trim();
         if (unlock.code !== 0 || !SESSION_FORMAT.test(session))
             throw setupFailure("unlocking", unlock, "Bitwarden rejected the master password");
-        await swapInDataDir(fresh);
+        await switchTo(fresh, session);
     }
     finally {
         await rm(fresh, { recursive: true, force: true }).catch(() => undefined);
     }
-    await store().set(session);
     await sync(session, true);
     return vaultStatus();
 }
@@ -334,18 +342,21 @@ export async function addVaultItem(input) {
     await sync(session, true);
     return toEntry(created, await loadFolders(session));
 }
-async function logOut() {
-    await store().clear();
-    const r = await runBw({ args: ["logout"] });
-    if (r.code !== 0 && !/not logged in/i.test(r.stderr))
-        throw bwFailure("signing out of the vault", r);
-}
-/** Disconnect this computer: sign out of Bitwarden, which also removes its saved API key, and forget the session. */
+/**
+ * Disconnect this computer: forget the session, and delete Bitwarden's data
+ * folder, which holds the saved API key. Deleting it is what counts, so this
+ * works even if the Bitwarden CLI has been uninstalled or can't sign out.
+ */
 export async function disconnectVault() {
-    if (await resolveBw())
-        await logOut();
-    else
-        await store().clear();
+    await store().clear();
+    await runBw({ args: ["logout"] }).catch(() => undefined);
+    const live = basename(bwDataDir());
+    await withBwLock(async () => {
+        // Also any copy an interrupted setup left behind.
+        const names = (await readdir(vaultDir())).filter(n => n === live || n.startsWith(`${live}.old-`) || n.startsWith("bw-setup-"));
+        for (const name of names)
+            await rm(join(vaultDir(), name), { recursive: true, force: true, maxRetries: 5 });
+    });
     await writeFile(statePath(), "{}", { mode: 0o600 }).catch(() => undefined);
 }
 /** Forget this computer's session so it stays locked until setup runs again. */

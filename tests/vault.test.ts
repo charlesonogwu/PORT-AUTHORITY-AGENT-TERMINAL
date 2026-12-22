@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile, stat } from "node:fs/promises";
+import { access, chmod, mkdir, readFile, readdir, writeFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withTempHome } from "./helpers.js";
@@ -321,6 +321,47 @@ test("a sync failure that isn't a network problem stops sign-in", async () => {
     const page = fakePage("https://www.amazon.com/");
     await assert.rejects(signInFromVault(page, { item: "John's Amazon" }), (err: unknown) => err instanceof VaultError && err.code === "bw_failed");
     assert.equal(page.expressions.length, 0, "nothing is typed from a copy that may be out of date");
+  });
+});
+
+test("a move into Ask first is seen even when this computer's clock is ahead", async () => {
+  await withFakeBw(async ({ files, statePath }) => {
+    await setUp(files);
+    const state = JSON.parse(await readFile(statePath, "utf8"));
+    state.clockAhead = true;
+    state.pendingItems = [login("i-amazon-tyler", "Tyler's Amazon", "https://www.amazon.com", "tyler-pw", "f-ask")];
+    await writeFile(statePath, JSON.stringify(state));
+    const page = fakePage("https://www.amazon.com/");
+    await assert.rejects(signInFromVault(page, { item: "Tyler's Amazon" }), (err: unknown) => err instanceof VaultError && err.code === "needs_confirmation");
+    assert.equal(page.expressions.length, 0);
+  });
+});
+
+test("setup that can't save the new session keeps the old connection", { skip: process.getuid?.() === 0 ? "root ignores file modes" : false }, async () => {
+  await withFakeBw(async ({ home, files }) => {
+    await setUp(files);
+    const sessionFile = join(home, "vault", "session.key");
+    await chmod(sessionFile, 0o444);
+    try {
+      await assert.rejects(setUp(files), (err: unknown) => err instanceof VaultError && err.code === "setup_failed");
+      assert.equal((await vaultStatus()).state, "ready");
+      assert.deepEqual((await readdir(join(home, "vault"))).filter(n => n.startsWith("bw") && n !== "bw"), [], "no spare data folder is left behind");
+    } finally {
+      await chmod(sessionFile, 0o600);
+    }
+  });
+});
+
+test("disconnect removes the saved API key even when bw is gone", async () => {
+  await withFakeBw(async ({ home, files }) => {
+    await setUp(files);
+    const leftover = join(home, "vault", "bw.old-123");
+    await mkdir(leftover);
+    process.env.PORTPILOT_BW = join(home, "uninstalled-bw.js");
+    await disconnectVault();
+    for (const dir of [join(home, "vault", "bw"), leftover]) {
+      assert.equal(await access(dir).then(() => true, () => false), false, `${dir} must be gone`);
+    }
   });
 });
 

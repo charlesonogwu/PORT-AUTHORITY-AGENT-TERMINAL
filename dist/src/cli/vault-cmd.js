@@ -86,7 +86,7 @@ async function run(ctx, sub) {
     switch (sub) {
         case "status": {
             const s = await vaultStatus();
-            print(ctx, { ...s }, `Vault: ${s.state}${s.email ? ` (${s.email})` : ""}; Bitwarden CLI ${s.bwInstalled ? "installed" : "missing"}; session kept in ${s.store}${s.lastSync ? `; last sync ${s.lastSync}` : ""}`);
+            print(ctx, { ...s }, `Vault: ${s.state}${s.email ? ` (${s.email})` : ""}; Bitwarden CLI ${s.bwInstalled ? "installed" : s.problem ? "unusable" : "missing"}; session kept in ${s.store}${s.lastSync ? `; last sync ${s.lastSync}` : ""}${s.problem ? `\n${s.problem}` : ""}`);
             return;
         }
         case "list": {

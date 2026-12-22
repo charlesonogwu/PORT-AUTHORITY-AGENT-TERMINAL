@@ -85,7 +85,11 @@ export interface AddItemInput {
 }
 /** Save a new login. Username and password come from files and reach bw only on stdin. */
 export declare function addVaultItem(input: AddItemInput): Promise<VaultEntry>;
-/** Disconnect this computer: sign out of Bitwarden, which also removes its saved API key, and forget the session. */
+/**
+ * Disconnect this computer: forget the session, and delete Bitwarden's data
+ * folder, which holds the saved API key. Deleting it is what counts, so this
+ * works even if the Bitwarden CLI has been uninstalled or can't sign out.
+ */
 export declare function disconnectVault(): Promise<void>;
 /** Forget this computer's session so it stays locked until setup runs again. */
 export declare function lockVault(): Promise<void>;

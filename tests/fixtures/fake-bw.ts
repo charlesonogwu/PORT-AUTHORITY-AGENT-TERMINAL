@@ -31,6 +31,8 @@ interface FakeState {
   syncCount: number;
   /** When set, `bw sync` fails with this message, like an outage or a revoked key. */
   syncError?: string;
+  /** This computer's clock runs ahead, so a plain `bw sync` wrongly decides nothing changed and still reports success. */
+  clockAhead?: boolean;
 }
 
 interface FakeAccount {
@@ -129,6 +131,7 @@ switch (command) {
   case "sync":
     requireUnlocked();
     if (state.syncError) fail(state.syncError);
+    if (state.clockAhead && !args.includes("--force")) out("Syncing complete.");
     state.syncCount += 1;
     for (const pending of state.pendingItems ?? []) {
       // An item edited elsewhere replaces the local copy; a new one is added.
