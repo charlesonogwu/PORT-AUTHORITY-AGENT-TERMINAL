@@ -16,6 +16,14 @@ COMMANDS:
                                 No match: stop. Ambiguous: ask. Never create a replacement.
                                 Local metadata is exposed to the requesting agent, contains no
                                 credentials, and does not prove current authentication.
+  vault status|list|setup|add|sign-in|lock
+                                Sign in from a Bitwarden vault without showing the password
+                  setup   --master-password-file <f> --client-id-file <f> --client-secret-file <f>
+                  add     --name "John's Amazon" --url <site> --username-file <f> --password-file <f>
+                          [--folder "Ask first"]
+                  sign-in --lane-id <PPID> --item "John's Amazon" [--tab <ref>] [--user-confirmed]
+                                Secrets are read from files only. Logins in the "Ask first"
+                                folder need --user-confirmed after the user says yes.
   list                          List all lanes
                   [--cwd <p>] [--owner <n>] [--purpose <tag>] [--json]
   remember-profile --lane-id <PPID>

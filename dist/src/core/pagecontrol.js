@@ -120,6 +120,10 @@ class BidiPageController {
         const ctx = await this.resolveContext(tabId);
         return this.client.evalJson(ctx, evalWrapperExpr(expression));
     }
+    async evalInternalJson(expression, tabId) {
+        const ctx = await this.resolveContext(tabId);
+        return this.client.evalJson(ctx, expression);
+    }
     async text(selector, tabId) {
         const ctx = await this.resolveContext(tabId);
         return (await this.client.evalJson(ctx, textExpr(selector, TEXT_CAP_CHARS)));
@@ -198,6 +202,10 @@ class CdpPageController {
     async evalExpression(expression, tabId) {
         const client = await this.clientFor(tabId);
         return client.evalJson(evalWrapperExpr(expression));
+    }
+    async evalInternalJson(expression, tabId) {
+        const client = await this.clientFor(tabId);
+        return client.evalJson(expression);
     }
     async text(selector, tabId) {
         const client = await this.clientFor(tabId);

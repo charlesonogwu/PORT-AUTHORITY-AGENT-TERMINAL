@@ -21,6 +21,7 @@ import { formatLanesTable, formatReserveBlock } from "./format.js";
 import { HELP } from "./help.js";
 import { launchPersistentBrowser } from "../supervisor/routing.js";
 import { rememberSavedLogin, findSavedLogins } from "../core/saved-logins.js";
+import { cmdVault } from "./vault-cmd.js";
 function fail(ctx, message, code = 1) {
     if (ctx.json)
         ctx.stdout.write(JSON.stringify({ ok: false, error: message }) + "\n");
@@ -1293,6 +1294,8 @@ async function dispatch(args) {
             return cmdOpen(ctx);
         case "page":
             return cmdPage(ctx);
+        case "vault":
+            return cmdVault(ctx);
         case "config":
             return cmdConfig(ctx);
         case "dashboard":

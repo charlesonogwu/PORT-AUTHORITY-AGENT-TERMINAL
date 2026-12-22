@@ -47,6 +47,9 @@ export interface PageController {
   navigate(url: string, tabId?: string): Promise<{ url: string; title: string }>;
   /** Evaluate a caller-supplied JS EXPRESSION; awaited and JSON round-tripped. */
   evalExpression(expression: string, tabId?: string): Promise<unknown>;
+  /** Run one of PortPilot's own JSON-returning snippets (pagejs.ts), unwrapped.
+   *  Internal: never pass agent-supplied code here; use evalExpression for that. */
+  evalInternalJson(expression: string, tabId?: string): Promise<unknown>;
   text(selector: string | undefined, tabId?: string): Promise<{ found: boolean; truncated?: boolean; text: string }>;
   click(selector: string, tabId?: string): Promise<{ clicked: boolean; error?: string }>;
   fill(selector: string, value: string, tabId?: string): Promise<{ filled: boolean; value?: string; error?: string }>;
@@ -151,6 +154,11 @@ class BidiPageController implements PageController {
     return this.client.evalJson(ctx, evalWrapperExpr(expression));
   }
 
+  async evalInternalJson(expression: string, tabId?: string): Promise<unknown> {
+    const ctx = await this.resolveContext(tabId);
+    return this.client.evalJson(ctx, expression);
+  }
+
   async text(selector: string | undefined, tabId?: string): Promise<{ found: boolean; truncated?: boolean; text: string }> {
     const ctx = await this.resolveContext(tabId);
     return (await this.client.evalJson(ctx, textExpr(selector, TEXT_CAP_CHARS))) as {
@@ -247,6 +255,11 @@ class CdpPageController implements PageController {
   async evalExpression(expression: string, tabId?: string): Promise<unknown> {
     const client = await this.clientFor(tabId);
     return client.evalJson(evalWrapperExpr(expression));
+  }
+
+  async evalInternalJson(expression: string, tabId?: string): Promise<unknown> {
+    const client = await this.clientFor(tabId);
+    return client.evalJson(expression);
   }
 
   async text(selector: string | undefined, tabId?: string): Promise<{ found: boolean; truncated?: boolean; text: string }> {

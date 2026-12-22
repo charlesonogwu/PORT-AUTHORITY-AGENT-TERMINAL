@@ -34,6 +34,9 @@ export interface PageController {
     }>;
     /** Evaluate a caller-supplied JS EXPRESSION; awaited and JSON round-tripped. */
     evalExpression(expression: string, tabId?: string): Promise<unknown>;
+    /** Run one of PortPilot's own JSON-returning snippets (pagejs.ts), unwrapped.
+     *  Internal: never pass agent-supplied code here; use evalExpression for that. */
+    evalInternalJson(expression: string, tabId?: string): Promise<unknown>;
     text(selector: string | undefined, tabId?: string): Promise<{
         found: boolean;
         truncated?: boolean;

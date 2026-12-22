@@ -1,0 +1,71 @@
+import { type PageTab } from "./pagecontrol.js";
+import { type SecretStoreKind } from "./secure-store.js";
+/**
+ * Vault sign-in: logins live in Bitwarden, and PortPilot types them into a
+ * lane's browser so the agent never sees the password.
+ *
+ * Each computer is connected once with `setupVault`. That logs in with the
+ * account's API key, unlocks with the master password, and keeps only the
+ * resulting device session key in this computer's secure store, so the vault
+ * reopens by itself after a restart. The master password and API key are
+ * not kept.
+ */
+export { VaultError } from "./bitwarden-cli.js";
+export type { VaultErrorCode } from "./bitwarden-cli.js";
+export type VaultState = "not_set_up" | "locked" | "ready";
+export interface VaultStatus {
+    bwInstalled: boolean;
+    state: VaultState;
+    store: SecretStoreKind;
+    email?: string;
+    lastSync?: string;
+}
+/** What an agent may know about a saved login. */
+export interface VaultEntry {
+    name: string;
+    sites: string[];
+    askFirst: boolean;
+    /** Left out for Ask first logins. */
+    username?: string;
+}
+/** The two page abilities sign-in needs; PageController provides both. */
+export interface FillTarget {
+    tabs(): Promise<PageTab[]>;
+    evalInternalJson(expression: string, tabId?: string): Promise<unknown>;
+}
+export declare function vaultStatus(): Promise<VaultStatus>;
+export interface SetupInput {
+    masterPasswordFile: string;
+    clientIdFile: string;
+    clientSecretFile: string;
+    /** Only for a self-hosted or EU server; omit for bitwarden.com. */
+    serverUrl?: string;
+}
+/** Connect this computer to the vault. The files are read once and nothing in them is kept. */
+export declare function setupVault(input: SetupInput): Promise<VaultStatus>;
+export declare function listVaultItems(): Promise<VaultEntry[]>;
+export interface SignInInput {
+    item: string;
+    tab?: string;
+    /** Required for Ask first logins: the user said yes to this sign-in. */
+    userConfirmed?: boolean;
+    usernameSelector?: string;
+    passwordSelector?: string;
+}
+/** Type a saved login into the page. Returns which fields were filled; never a secret. */
+export declare function signInFromVault(page: FillTarget, input: SignInInput): Promise<{
+    item: string;
+    site: string;
+    filled: string[];
+}>;
+export interface AddItemInput {
+    name: string;
+    url: string;
+    folder?: string;
+    usernameFile: string;
+    passwordFile: string;
+}
+/** Save a new login. Username and password come from files and reach bw only on stdin. */
+export declare function addVaultItem(input: AddItemInput): Promise<VaultEntry>;
+/** Forget this computer's session so it stays locked until setup runs again. */
+export declare function lockVault(): Promise<void>;

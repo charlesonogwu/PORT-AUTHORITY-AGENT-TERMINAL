@@ -370,6 +370,27 @@ isn't connected.
   `mode="background"` for a real headed browser that renders off-screen, with the
   same fingerprint as a normal window, but nothing pops up or steals focus.
 
+## Vault sign-in
+
+Agents can sign in with logins saved in a Bitwarden vault, without the password ever reaching the agent.
+
+```bash
+npm install -g @bitwarden/cli
+# once per computer; each file holds one value and can be deleted afterwards
+portpilot vault setup --master-password-file m.txt --client-id-file id.txt --client-secret-file secret.txt
+portpilot vault list
+```
+
+An agent then calls `vault_sign_in` with a lane and an exact item name such as `John's Amazon`. PortPilot:
+
+- refuses unless the tab is on a site saved with that login, over https, and checks again inside the page at the moment of typing;
+- types the password only into a visible `<input type="password">`, and returns which fields it filled, never the values;
+- requires `userConfirmed` for logins in the Bitwarden folder named **Ask first**.
+
+Each computer keeps only a Bitwarden device session key: DPAPI on Windows, the login Keychain on macOS, a file readable only by you on Linux. The master password and API key are read once during setup and not kept. `portpilot vault lock` forgets the session.
+
+Limits: an agent with shell access on the same computer could still read the vault while it is unlocked, or read a filled field with `page_eval`. Vault sign-in keeps passwords out of chats, logs and tool results in normal use; it is not a sandbox against a hostile agent.
+
 ## Safety contract
 
 | Verdict from `check_lane` | Meaning |

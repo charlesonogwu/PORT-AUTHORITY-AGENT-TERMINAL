@@ -21,6 +21,7 @@ import { formatLanesTable, formatReserveBlock } from "./format.js";
 import { HELP } from "./help.js";
 import { launchPersistentBrowser } from "../supervisor/routing.js";
 import { rememberSavedLogin, findSavedLogins, type SavedLoginScope } from "../core/saved-logins.js";
+import { cmdVault } from "./vault-cmd.js";
 
 interface CliContext {
   args: ParsedArgs;
@@ -1253,6 +1254,8 @@ async function dispatch(args: ParsedArgs): Promise<void> {
       return cmdOpen(ctx);
     case "page":
       return cmdPage(ctx);
+    case "vault":
+      return cmdVault(ctx);
     case "config":
       return cmdConfig(ctx);
     case "dashboard":

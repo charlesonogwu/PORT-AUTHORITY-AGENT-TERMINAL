@@ -14,6 +14,7 @@ import { PageControlError, PageController, openPageController } from "../core/pa
 import { createSupervisorClient } from "../supervisor/client.js";
 import { launchPersistentBrowser } from "../supervisor/routing.js";
 import { rememberSavedLogin, findSavedLogins } from "../core/saved-logins.js";
+import { VaultError, listVaultItems, signInFromVault, vaultStatus } from "../core/vault.js";
 
 /**
  * Build the MCP server, registering one tool per CLI verb. The MCP server
@@ -743,6 +744,86 @@ export function buildMcpServer(): McpServer {
       inputSchema: { ...pageToolTarget, path: z.string().optional().describe("Optional output .png path. Default: ~/.portpilot/shots/.") },
     },
     async (args) => withPage(args, async (page) => ({ screenshot: await page.screenshot(args.path, args.tab) })),
+  );
+
+  // ── VAULT SIGN-IN: Bitwarden logins typed in without the agent seeing them ──
+
+  async function vaultCall(fn: () => Promise<Record<string, unknown>>) {
+    try {
+      return jsonResult({ ok: true, ...(await fn()) });
+    } catch (err) {
+      if (err instanceof VaultError) {
+        return jsonResult({ ok: false, code: err.code, error: err.message, ...(err.details ? { details: err.details } : {}) });
+      }
+      return jsonResult({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  server.registerTool(
+    "vault_status",
+    {
+      title: "Check this computer's login vault",
+      description:
+        "Is this computer connected to the shared Bitwarden login vault? state: ready (sign-ins work), locked or not_set_up " +
+        "(the user must run `portpilot vault setup` on this computer). Returns no secrets.",
+      inputSchema: {},
+    },
+    async () => vaultCall(async () => ({ ...(await vaultStatus()) })),
+  );
+
+  server.registerTool(
+    "vault_list",
+    {
+      title: "List the saved logins in the vault",
+      description:
+        "List saved logins by name (e.g. \"John's Amazon\"), with the sites each may be used on and whether it is Ask first. " +
+        "Use it to map what the user said to an exact item name. Never returns passwords; Ask first items also omit the username.",
+      inputSchema: {},
+    },
+    async () => vaultCall(async () => ({ items: await listVaultItems() })),
+  );
+
+  server.registerTool(
+    "vault_sign_in",
+    {
+      title: "Type a saved vault login into a lane's browser",
+      description:
+        "Fill the username and/or password of the named vault login into the current page of a lane's browser, without the password " +
+        "ever reaching you. Open the site's sign-in page first; PortPilot refuses unless the tab is on a site saved with that login (https). " +
+        "Fills whatever fields are visible, so two-step logins need one call per step: call, click Continue/Next yourself, call again. " +
+        "It does not submit the form. The item name must match exactly (use vault_list); never guess between similar names, ask the user. " +
+        "Logins in the \"Ask first\" folder fail with code needs_confirmation until you ask the user in chat and they say yes for this " +
+        "sign-in; then retry with userConfirmed: true. Never read password fields back with page_eval or screenshots of them.",
+      inputSchema: {
+        laneId: z.string().min(1).describe("Immutable PortPilot lane ID (PPID) of the browser to sign in."),
+        item: z.string().min(1).describe("Exact vault item name, e.g. \"John's Amazon\"."),
+        tab: pageToolTarget.tab,
+        userConfirmed: z.boolean().optional().describe("Only for Ask first logins, and only after the user said yes to this sign-in in chat."),
+        usernameSelector: z.string().optional().describe("CSS selector for the username field, when it isn't found automatically."),
+        passwordSelector: z.string().optional().describe("CSS selector for the password field (must be an input type=password)."),
+      },
+    },
+    async (args) => {
+      const selected = await resolveToolLane({ laneId: args.laneId });
+      if (!selected.lane) return jsonResult({ ok: false, error: selected.error });
+      let page: PageController | undefined;
+      try {
+        return await vaultCall(async () => {
+          page = await openPageController(selected.lane!);
+          return {
+            ...(await signInFromVault(page, {
+              item: args.item,
+              ...(args.tab ? { tab: args.tab } : {}),
+              ...(args.userConfirmed === true ? { userConfirmed: true } : {}),
+              ...(args.usernameSelector ? { usernameSelector: args.usernameSelector } : {}),
+              ...(args.passwordSelector ? { passwordSelector: args.passwordSelector } : {}),
+            })),
+          };
+        });
+      } finally {
+        await page?.close();
+      }
+    },
   );
 
   server.registerTool(
