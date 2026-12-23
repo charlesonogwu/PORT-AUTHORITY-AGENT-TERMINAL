@@ -370,6 +370,31 @@ isn't connected.
   `mode="background"` for a real headed browser that renders off-screen, with the
   same fingerprint as a normal window, but nothing pops up or steals focus.
 
+## Vault sign-in
+
+Agents can sign in with logins saved in a Bitwarden vault, without the password ever reaching the agent.
+
+```bash
+npm install -g @bitwarden/cli
+# once per computer, in a terminal: asks for the API key and master password with typing hidden
+portpilot vault setup
+# or from files, each holding one value (delete them afterwards)
+portpilot vault setup --master-password-file m.txt --client-id-file id.txt --client-secret-file secret.txt
+portpilot vault list
+```
+
+An agent then calls `vault_sign_in` with a lane and an exact item name such as `John's Amazon`. PortPilot:
+
+- refuses unless the tab is on a site saved with that login, over https, and checks again inside the page at the moment of typing;
+- types the password only into a visible `<input type="password">`, and returns which fields it filled, never the values;
+- requires `userConfirmed` for logins in the Bitwarden folder named **Ask first**.
+
+Each computer keeps a Bitwarden device session key, so the vault reopens after restarts: DPAPI on Windows, the login Keychain on macOS, a file readable only by you on Linux. PortPilot never stores the master password. The Bitwarden CLI does keep the API key in its own data file (`~/.portpilot/vault/bw/data.json`, readable by your user) because it needs it to renew its sign-in; keep that folder out of shared backups. `portpilot vault lock` forgets the session; `portpilot vault disconnect` also deletes that folder, API key included, even if `bw` has been uninstalled.
+
+Bitwarden's URI match settings are honoured: Default and Base domain allow the site and its subdomains (a leading `www.` is dropped, except where that would leave a shared suffix like `gov.uk`), Host needs the exact host and port, Starts with and Exact compare the whole URL, and Regular expression and Never are not used. Logins in **Ask first**, in folders nested under it (`Ask first/Banks`), or in a folder this computer can't see all need confirmation. Every sign-in syncs first, so a login moved into Ask first elsewhere is gated at once. If Bitwarden can't be reached, sign-in uses the last synced copy and returns `stale: true` with `lastSync`; any other sync failure stops the sign-in. Setup signs in to a fresh Bitwarden data folder and swaps it in only when that worked, so a typo or an outage leaves a working computer connected. The snap package of `bw` can't reach `~/.portpilot`; install it from npm. The fill runs in an isolated script world, so the page's own scripts can't read it or tamper with its checks, and in Chrome and Edge it is tied to that exact page, so a redirect at the last moment gets nothing.
+
+Limits: an agent with shell access on the same computer could still read the vault while it is unlocked, or read a filled field with `page_eval`. Vault sign-in keeps passwords out of chats, logs and tool results in normal use; it is not a sandbox against a hostile agent.
+
 ## Safety contract
 
 | Verdict from `check_lane` | Meaning |

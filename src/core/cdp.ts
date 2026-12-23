@@ -169,9 +169,13 @@ export class CdpClient {
     throw new CdpError(`navigation to ${url} did not reach readyState=complete within ${NAV_TIMEOUT_MS}ms`);
   }
 
-  /** Runtime.evaluate returning the raw returnByValue value. */
+  /** Runtime.evaluate in the page's own world, returning the raw returnByValue value. */
   private async evalRaw(expression: string): Promise<unknown> {
-    const result = await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    return this.resultValue(await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }));
+  }
+
+  /** The value of a Runtime result, or the page's exception as a CdpError. */
+  private resultValue(result: Record<string, unknown>): unknown {
     const details = result.exceptionDetails as { text?: string; exception?: { description?: string } } | undefined;
     if (details) {
       throw new CdpError(`page JavaScript threw: ${details.exception?.description ?? details.text ?? "unknown error"}`);
@@ -185,6 +189,48 @@ export class CdpClient {
     if (typeof value !== "string") {
       throw new CdpError(`expected a JSON string from the page, got ${JSON.stringify(value)?.slice(0, 120)}`);
     }
+    return JSON.parse(value);
+  }
+
+  /** The main frame's id, and the loader id that changes with every new document. */
+  private async mainFrame(): Promise<{ id: string; loaderId: string }> {
+    const tree = await this.send("Page.getFrameTree");
+    const frame = (tree.frameTree as { frame?: { id?: string; loaderId?: string } } | undefined)?.frame;
+    if (!frame?.id || !frame.loaderId) throw new CdpError("could not find the page's main frame");
+    return { id: frame.id, loaderId: frame.loaderId };
+  }
+
+  /**
+   * Evaluate a JSON-string expression in a fresh isolated world on the main
+   * frame. The page's own scripts share the DOM but not the globals, so they
+   * can't patch the built-ins the expression uses or read its source.
+   *
+   * The world's numeric id is not enough to address it: after a navigation the
+   * same number can name the new page's own script world, which could then read
+   * the expression and any secret in it. So the id is only used to fetch the
+   * world's `globalThis`, whose object id names that one world for good. If the
+   * document hasn't changed by then, the object is ours, and calling on it fails
+   * once its page is gone. (Runtime.enable would give a unique context id, but
+   * sign-in pages' bot checks can detect it.)
+   */
+  async evalJsonIsolated(expression: string, worldName: string): Promise<unknown> {
+    const moved = () => new CdpError("the page changed before anything was typed; nothing was filled, so try again");
+    const frame = await this.mainFrame();
+    const world = await this.send("Page.createIsolatedWorld", { frameId: frame.id, worldName, grantUniveralAccess: false });
+    const contextId = world.executionContextId;
+    if (typeof contextId !== "number") throw new CdpError("Chrome did not create an isolated world");
+    const handle = await this.send("Runtime.evaluate", { expression: "globalThis", contextId }).catch(() => { throw moved(); });
+    const objectId = (handle.result as { objectId?: string } | undefined)?.objectId;
+    if (!objectId || (await this.mainFrame()).loaderId !== frame.loaderId) throw moved();
+    let result: Record<string, unknown>;
+    try {
+      result = await this.send("Runtime.callFunctionOn", { objectId, functionDeclaration: `function () { return (${expression}); }`, awaitPromise: true, returnByValue: true });
+    } catch (err) {
+      if (err instanceof CdpError && /(cannot|could not) find|invalid remote object/i.test(err.message)) throw moved();
+      throw err;
+    }
+    const value = this.resultValue(result);
+    if (typeof value !== "string") throw new CdpError("expected a JSON string from the isolated world");
     return JSON.parse(value);
   }
 

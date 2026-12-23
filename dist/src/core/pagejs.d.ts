@@ -8,6 +8,7 @@
  * via JSON.stringify so quotes/backslashes/newlines can never break out of
  * the generated code.
  */
+import type { LoginRule } from "./vault-match.js";
 /** Guard: every expression we build must parse as valid JS. Catches
  *  generator bugs (unbalanced braces etc.) before they reach a browser. */
 export declare function assertParses(expr: string): string;
@@ -30,3 +31,25 @@ export declare function fillExpr(selector: string, value: string): string;
  * values that can't be JSON-encoded fall back to String(value).
  */
 export declare function evalWrapperExpr(userExpression: string): string;
+export interface LoginFillInput {
+    /** Where the login may be typed (see vault-match.ts); checked again here, at the moment of typing. */
+    rules: LoginRule[];
+    username: string;
+    password: string;
+    /** Optional CSS selectors when the page's fields can't be found automatically. */
+    usernameSelector?: string;
+    passwordSelector?: string;
+}
+/**
+ * Type a saved login into the page. Built for vault sign-in, so it differs
+ * from fillExpr:
+ *   - it must run in an isolated world (CDP) or sandbox (BiDi), where the
+ *     page's own scripts can't patch the built-ins it uses or read its source;
+ *   - it re-checks the page's site at the moment of typing, mirroring
+ *     vault-match.ts, so a redirect after the caller's check gets nothing;
+ *   - the password only ever goes into an <input type="password">;
+ *   - the result says which fields were filled and never echoes a value.
+ * Fills whatever is on the page, so two-step logins (email, then password)
+ * take one call per step.
+ */
+export declare function loginFillExpr(input: LoginFillInput): string;

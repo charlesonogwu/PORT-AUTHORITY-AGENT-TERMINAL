@@ -1,6 +1,6 @@
 ---
 name: portpilot
-description: Complete a requested browser task through PortPilot MCP. Use when the user invokes $portpilot or /portpilot, selects PortPilot from the skill menu, or explicitly asks to use PortPilot for browsing. This is browser automation, not work on PortPilot's source code.
+description: Complete a requested browser task through PortPilot MCP. Use when the user invokes $portpilot or /portpilot, selects PortPilot from the skill menu, explicitly asks to use PortPilot for browsing, or asks an agent to sign in with a saved vault login such as "sign in to John's Amazon". This is browser automation, not work on PortPilot's source code.
 ---
 
 <!-- managed-by-portpilot:portpilot-skill-v1 -->
@@ -32,6 +32,19 @@ If `open` reports that the browser was already running, its `url` and `mode` wer
 Use PortPilot's `page_tabs`, `page_goto`, `page_newtab`, `page_text`, `page_eval`, `page_click`, `page_fill`, and `page_screenshot` as needed. Prefer new tabs inside this task's browser to extra browser processes. Page tools act on the first tab unless you pass `tab` (an id or index from `page_tabs` or `page_newtab`), so pass `tab` on every page call once the browser has more than one tab; saved-login browsers are shared and may already have other tabs. Verify navigation and actions from returned page state before reporting success.
 
 Keep browser scope and permissions within the user's request. Invoking this skill does not authorize unrelated external actions or create a new agent thread.
+
+## Sign in from the vault
+
+When the user asks you to sign in with a saved login ("sign in to John's Amazon", "log into Chase"), PortPilot types it from the user's Bitwarden vault. You never see or handle the password.
+
+1. Call `vault_status`. If it isn't `ready`, stop and tell the user this computer needs `portpilot vault setup`; don't try another way.
+2. Call `vault_list` and find the item whose name matches what the user said. If no name matches exactly, or several could, ask the user which one. Never guess between "John's Amazon" and "Tyler's Amazon".
+3. Open the browser for that person: use their saved login browser if `find_saved_login` has one, otherwise `open` with a sessionId for that account (for example `t3-<thread>-johns-amazon`), so different people's accounts never share a browser. Go to the site's sign-in page.
+4. Call `vault_sign_in` with the lane's `laneId` and the exact item name. It fills only what is on the page and does not submit, so click Continue, Next or Sign in yourself. Two-step logins need one call per step. If the result has `stale: true`, Bitwarden couldn't be reached and the login came from the last sync (`lastSync`); tell the user.
+5. Items marked Ask first (banks, main email) fail with `needs_confirmation`. Ask the user in chat whether to sign in to that item now. Only after they say yes, call again with `userConfirmed: true`. A yes covers this one sign-in, not later ones.
+6. After signing in, check the page shows the expected account before doing anything else. Signing in is not permission to buy, pay, transfer money or change settings; ask for those as usual.
+
+Codes texted or emailed by the site, CAPTCHAs and app approvals still need the user. Never read password fields back with `page_eval`, `page_text` or screenshots, and never put a password in chat, files or commands. If the user offers a password in chat, tell them to save it in Bitwarden instead, or use `portpilot vault add` with files they write privately.
 
 ## Finish
 

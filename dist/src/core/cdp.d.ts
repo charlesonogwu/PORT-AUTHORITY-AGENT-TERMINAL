@@ -37,10 +37,28 @@ export declare class CdpClient {
     navigate(url: string): Promise<{
         url: string;
     }>;
-    /** Runtime.evaluate returning the raw returnByValue value. */
+    /** Runtime.evaluate in the page's own world, returning the raw returnByValue value. */
     private evalRaw;
+    /** The value of a Runtime result, or the page's exception as a CdpError. */
+    private resultValue;
     /** Evaluate an expression that RETURNS A JSON STRING (see pagejs.ts). */
     evalJson(expression: string): Promise<unknown>;
+    /** The main frame's id, and the loader id that changes with every new document. */
+    private mainFrame;
+    /**
+     * Evaluate a JSON-string expression in a fresh isolated world on the main
+     * frame. The page's own scripts share the DOM but not the globals, so they
+     * can't patch the built-ins the expression uses or read its source.
+     *
+     * The world's numeric id is not enough to address it: after a navigation the
+     * same number can name the new page's own script world, which could then read
+     * the expression and any secret in it. So the id is only used to fetch the
+     * world's `globalThis`, whose object id names that one world for good. If the
+     * document hasn't changed by then, the object is ours, and calling on it fails
+     * once its page is gone. (Runtime.enable would give a unique context id, but
+     * sign-in pages' bot checks can detect it.)
+     */
+    evalJsonIsolated(expression: string, worldName: string): Promise<unknown>;
     /** PNG screenshot of this page, as base64. */
     screenshot(): Promise<string>;
     close(): void;

@@ -21,6 +21,8 @@ import { clickExpr, evalWrapperExpr, fillExpr, metaExpr, textExpr } from "./page
  * never the user's personal browser).
  */
 export const TEXT_CAP_CHARS = 20_000;
+/** Name of the isolated world / sandbox PortPilot's own snippets run in. */
+const ISOLATED_WORLD = "portpilot-vault";
 export class PageControlError extends Error {
     constructor(message) {
         super(message);
@@ -120,6 +122,10 @@ class BidiPageController {
         const ctx = await this.resolveContext(tabId);
         return this.client.evalJson(ctx, evalWrapperExpr(expression));
     }
+    async evalIsolatedJson(expression, tabId) {
+        const ctx = await this.resolveContext(tabId);
+        return this.client.evalJson(ctx, expression, ISOLATED_WORLD);
+    }
     async text(selector, tabId) {
         const ctx = await this.resolveContext(tabId);
         return (await this.client.evalJson(ctx, textExpr(selector, TEXT_CAP_CHARS)));
@@ -198,6 +204,10 @@ class CdpPageController {
     async evalExpression(expression, tabId) {
         const client = await this.clientFor(tabId);
         return client.evalJson(evalWrapperExpr(expression));
+    }
+    async evalIsolatedJson(expression, tabId) {
+        const client = await this.clientFor(tabId);
+        return client.evalJsonIsolated(expression, ISOLATED_WORLD);
     }
     async text(selector, tabId) {
         const client = await this.clientFor(tabId);

@@ -20,6 +20,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Vault sign-in: agents fill logins from a Bitwarden vault without seeing the
+  password. New MCP tools `vault_status`, `vault_list` and `vault_sign_in`,
+  and `portpilot vault <status|list|setup|add|sign-in|lock|disconnect>`. PortPilot checks
+  the tab is on a site saved with the login (https) before the password leaves
+  the vault, and again inside the page at the moment of typing. Results never
+  carry a secret. Logins in the "Ask first" folder need the user's yes each
+  time. Each computer keeps a Bitwarden device session (Windows DPAPI,
+  macOS Keychain, or a 0600 file on Linux), so it reopens after restarts.
+  PortPilot never stores the master password; the Bitwarden CLI keeps the
+  API key in its data file, which `portpilot vault disconnect` removes.
+  The fill runs in an isolated world (CDP) or sandbox (BiDi) and honours
+  Bitwarden's URI match settings. `portpilot vault setup` with no file flags
+  asks for the API key and master password in the terminal with typing
+  hidden, and only replaces a working connection once the new one works.
+  When Bitwarden is unreachable, sign-in uses the last synced copy and says
+  so (`stale: true`); other sync failures stop it.
+
 - A task-scoped PortPilot skill for Codex and Claude Code, including the Code
   tab inside Claude Desktop. Claude Code uses `/portpilot`; T3 Code's GUI
   exposes the skill as `/skill:Portpilot`, and Codex also accepts `$portpilot`.

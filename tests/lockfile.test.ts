@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { acquireLock, atomicWriteJson, renameWithRetry, withLock, LockError } from "../src/core/lockfile.js";
 import { withTempHome } from "./helpers.js";
@@ -57,6 +57,26 @@ test("withLock recovers from a stale lock file", async () => {
     const lockPath = join(home, "stale.lock");
     await writeFile(lockPath, JSON.stringify({ pid: 1, at: 0 }), "utf8");
     const release = await acquireLock(lockPath, { timeoutMs: 1000, staleMs: 10, retryMs: 5 });
+    await release();
+  });
+});
+
+test("a lock that was just created but not yet written is not taken as stale", async () => {
+  await withTempHome(async (home) => {
+    const lockPath = join(home, "fresh.lock");
+    // Another process has created the file and is about to write its pid.
+    await writeFile(lockPath, "", "utf8");
+    await assert.rejects(acquireLock(lockPath, { timeoutMs: 300, staleMs: 5_000, retryMs: 5 }), LockError);
+  });
+});
+
+test("an empty lock file left for longer than the stale limit is reclaimed", async () => {
+  await withTempHome(async (home) => {
+    const lockPath = join(home, "old-empty.lock");
+    await writeFile(lockPath, "", "utf8");
+    const old = new Date(Date.now() - 60_000);
+    await utimes(lockPath, old, old);
+    const release = await acquireLock(lockPath, { timeoutMs: 1000, staleMs: 10_000, retryMs: 5 });
     await release();
   });
 });
