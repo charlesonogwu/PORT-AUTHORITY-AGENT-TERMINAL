@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Vault logins can list the projects they are used for, so agents can tell
+  several accounts on one service apart. New MCP tool `vault_link_project` and
+  `portpilot vault project`; `vault_list` and `vault_sign_in` return the list,
+  which is kept in a "Projects" text field on the login in Bitwarden.
 - Vault sign-in: agents fill logins from a Bitwarden vault without seeing the
   password. New MCP tools `vault_status`, `vault_list` and `vault_sign_in`,
   and `portpilot vault <status|list|setup|add|sign-in|lock|disconnect>`. PortPilot checks

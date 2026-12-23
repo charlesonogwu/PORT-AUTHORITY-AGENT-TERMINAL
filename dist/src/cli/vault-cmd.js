@@ -1,18 +1,19 @@
 import { flagBool, flagString } from "./args.js";
 import { openPageController } from "../core/pagecontrol.js";
 import { resolveLaneSelector } from "../core/registry.js";
-import { VaultError, addVaultItem, connectVault, disconnectVault, listVaultItems, lockVault, setupVault, signInFromVault, vaultStatus } from "../core/vault.js";
+import { VaultError, addVaultItem, connectVault, disconnectVault, linkVaultProject, listVaultItems, lockVault, setupVault, signInFromVault, vaultStatus } from "../core/vault.js";
 import { PromptError, readHidden } from "./prompt.js";
 /**
- * `portpilot vault <status|list|setup|add|sign-in|lock|disconnect>`.
+ * `portpilot vault <status|list|setup|add|sign-in|project|lock|disconnect>`.
  * Secrets are read from files named by flags, or for setup typed into a
  * hidden prompt; never from flag values, which shells keep in their history.
  */
-export const VAULT_USAGE = "usage: portpilot vault <status|list|setup|add|sign-in|lock|disconnect>\n" +
+export const VAULT_USAGE = "usage: portpilot vault <status|list|setup|add|sign-in|project|lock|disconnect>\n" +
     "  setup   [--server <url>]   (asks for the API key and master password; typing is hidden)\n" +
     "  setup   --master-password-file <f> --client-id-file <f> --client-secret-file <f> [--server <url>]\n" +
     "  add     --name \"John's Amazon\" --url <https://site> --username-file <f> --password-file <f> [--folder \"Ask first\"]\n" +
-    "  sign-in --lane-id <PPID> --item \"John's Amazon\" [--tab <ref>] [--user-confirmed] [--username-selector <css>] [--password-selector <css>]\n";
+    "  sign-in --lane-id <PPID> --item \"John's Amazon\" [--tab <ref>] [--user-confirmed] [--username-selector <css>] [--password-selector <css>]\n" +
+    "  project --item \"Tyler's Supabase\" --name lash-booking [--remove]\n";
 function required(ctx, name) {
     const value = flagString(ctx.args, name)?.trim();
     if (!value)
@@ -91,7 +92,7 @@ async function run(ctx, sub) {
         }
         case "list": {
             const items = await listVaultItems();
-            print(ctx, { items }, items.length === 0 ? "No logins in the vault yet." : items.map(i => `${i.name}  [${i.sites.join(", ")}]${i.askFirst ? "  (Ask first)" : ""}`).join("\n"));
+            print(ctx, { items }, items.length === 0 ? "No logins in the vault yet." : items.map(i => `${i.name}  [${i.sites.join(", ")}]${i.askFirst ? "  (Ask first)" : ""}${i.projects ? `  projects: ${i.projects.join(", ")}` : ""}`).join("\n"));
             return;
         }
         case "setup": {
@@ -109,6 +110,11 @@ async function run(ctx, sub) {
                 ...(folder ? { folder } : {}),
             });
             print(ctx, { item: entry }, `Saved "${entry.name}" for ${entry.sites.join(", ")}${entry.askFirst ? " (Ask first)" : ""}.`);
+            return;
+        }
+        case "project": {
+            const entry = await linkVaultProject({ item: required(ctx, "item"), project: required(ctx, "name"), remove: flagBool(ctx.args, "remove") });
+            print(ctx, { item: entry }, `"${entry.name}" projects: ${entry.projects?.join(", ") ?? "none"}.`);
             return;
         }
         case "sign-in":

@@ -33,6 +33,8 @@ export interface VaultEntry {
     askFirst: boolean;
     /** Left out for Ask first logins. */
     username?: string;
+    /** Projects this account is used for; left out when none are saved. */
+    projects?: string[];
 }
 /** The two page abilities sign-in needs; PageController provides both. */
 export interface FillTarget {
@@ -71,6 +73,8 @@ export interface SignInResult {
     item: string;
     site: string;
     filled: string[];
+    /** Projects this account is used for; left out when none are saved. */
+    projects?: string[];
     /** Set when Bitwarden could not be reached and the last synced copy was used. */
     stale?: true;
     lastSync?: string;
@@ -85,6 +89,14 @@ export interface AddItemInput {
 }
 /** Save a new login. Username and password come from files and reach bw only on stdin. */
 export declare function addVaultItem(input: AddItemInput): Promise<VaultEntry>;
+export interface LinkProjectInput {
+    item: string;
+    project: string;
+    /** Take the project off the list instead of adding it. */
+    remove?: boolean;
+}
+/** Add a project to, or remove one from, the list saved with a login. Nothing else on the login changes. */
+export declare function linkVaultProject(input: LinkProjectInput): Promise<VaultEntry>;
 /**
  * Disconnect this computer: forget the session, and delete Bitwarden's data
  * folder, which holds the saved API key. Deleting it is what counts, so this

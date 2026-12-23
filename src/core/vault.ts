@@ -1,10 +1,11 @@
 import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { VaultError, bwDataDir, bwEncode, bwFailure, parseBwJson, resolveBw, runBw, vaultDir, withBwLock } from "./bitwarden-cli.js";
+import { VaultError, bwDataDir, bwEncode, bwFailure, parseBwJson, resolveBw, runBw, vaultDir, withBwLock, withVaultLock } from "./bitwarden-cli.js";
 import { renameWithRetry } from "./lockfile.js";
 import { loginFillExpr } from "./pagejs.js";
 import { type PageTab, pickTab } from "./pagecontrol.js";
 import { defaultSecretStore, type SecretStoreKind } from "./secure-store.js";
+import { type VaultField, changeProjects, checkProjectName, projectsOf, withProjects } from "./vault-projects.js";
 import {
   type VaultFolder,
   type VaultItem,
@@ -58,6 +59,8 @@ export interface VaultEntry {
   askFirst: boolean;
   /** Left out for Ask first logins. */
   username?: string;
+  /** Projects this account is used for; left out when none are saved. */
+  projects?: string[];
 }
 
 /** The two page abilities sign-in needs; PageController provides both. */
@@ -70,6 +73,7 @@ interface FullItem extends VaultItem {
   type: number;
   username: string;
   password: string;
+  projects: string[];
 }
 
 interface BwItem {
@@ -77,6 +81,7 @@ interface BwItem {
   name: string;
   type: number;
   folderId: string | null;
+  fields?: VaultField[] | null;
   login?: { username?: string | null; password?: string | null; uris?: Array<{ uri?: string | null; match?: number | null }> | null } | null;
 }
 
@@ -162,6 +167,7 @@ function toFullItem(raw: BwItem): FullItem {
     uris,
     username: raw.login?.username ?? "",
     password: raw.login?.password ?? "",
+    projects: projectsOf(raw.fields),
   };
 }
 
@@ -184,6 +190,7 @@ function toEntry(item: FullItem, folders: VaultFolder[]): VaultEntry {
     sites: allowedHostsFor(item),
     askFirst,
     ...(!askFirst && item.username ? { username: item.username } : {}),
+    ...(item.projects.length > 0 ? { projects: item.projects } : {}),
   };
 }
 
@@ -334,6 +341,8 @@ export interface SignInResult {
   item: string;
   site: string;
   filled: string[];
+  /** Projects this account is used for; left out when none are saved. */
+  projects?: string[];
   /** Set when Bitwarden could not be reached and the last synced copy was used. */
   stale?: true;
   lastSync?: string;
@@ -375,7 +384,7 @@ export async function signInFromVault(page: FillTarget, input: SignInInput): Pro
     };
     throw new VaultError(code, why[code]!);
   }
-  return { item: item.name, site: new URL(tab.url).hostname, filled: result.filled ?? [], ...freshness };
+  return { item: item.name, site: new URL(tab.url).hostname, filled: result.filled ?? [], ...(item.projects.length > 0 ? { projects: item.projects } : {}), ...freshness };
 }
 
 export interface AddItemInput {
@@ -430,6 +439,38 @@ export async function addVaultItem(input: AddItemInput): Promise<VaultEntry> {
   const created = toFullItem(parseBwJson<BwItem>(r.stdout));
   await sync(session, true);
   return toEntry(created, await loadFolders(session));
+}
+
+export interface LinkProjectInput {
+  item: string;
+  project: string;
+  /** Take the project off the list instead of adding it. */
+  remove?: boolean;
+}
+
+/** Add a project to, or remove one from, the list saved with a login. Nothing else on the login changes. */
+export async function linkVaultProject(input: LinkProjectInput): Promise<VaultEntry> {
+  const project = checkProjectName(input.project);
+  const session = await requireSession();
+  // One change at a time on this computer, so two agents can't overwrite each other's project.
+  return withVaultLock("projects.lock", async () => {
+    // Edit the newest copy only: saving over an old one could undo a change made elsewhere.
+    await sync(session, true);
+    const { id, name, type } = await findItem(session, input.item);
+    if (type !== BW_TYPE_LOGIN) throw new VaultError("not_a_login", `"${name}" isn't a login item`);
+    const folders = await loadFolders(session);
+    const current = await runBw({ args: ["get", "item", id], session });
+    if (current.code !== 0) throw bwFailure("reading the login", current);
+    // Work from this copy, not findItem's: another agent's sign-in may have synced a newer one in between.
+    const { login, ...raw } = parseBwJson<BwItem>(current.stdout);
+    const item = toFullItem({ ...raw, login });
+    const projects = changeProjects(item.projects, project, input.remove === true);
+    if (projects === item.projects) return toEntry(item, folders);
+    // Leaving the login part out makes bw keep it exactly as it is, including settings its export doesn't show.
+    const r = await runBw({ args: ["edit", "item", id], session, input: bwEncode({ ...raw, fields: withProjects(raw.fields, projects) }) });
+    if (r.code !== 0) throw bwFailure("saving the project", r);
+    return toEntry({ ...item, projects }, folders);
+  });
 }
 
 /**

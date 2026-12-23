@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import { access, chmod, mkdir, readFile, readdir, writeFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 import { withTempHome } from "./helpers.js";
+import { acquireLock } from "../src/core/lockfile.js";
 import {
   VaultError,
   addVaultItem,
   disconnectVault,
+  linkVaultProject,
   listVaultItems,
   lockVault,
   connectVault,
@@ -456,4 +459,104 @@ test("Windows store encrypts with DPAPI", { skip: process.platform !== "win32" }
     await store.clear();
     assert.equal(await store.get(), undefined);
   });
+});
+
+const SUPABASE_PW = "supabase-pw-789";
+const supabase = (extra: Record<string, unknown> = {}) => ({
+  ...login("i-supa-tyler", "Tyler's Supabase", "https://supabase.com", SUPABASE_PW, "f-ask"),
+  login: { username: "i-supa-tyler@example.com", password: SUPABASE_PW, autofillOnPageLoad: false, uris: [{ uri: "https://supabase.com", match: null }] },
+  notes: "keep me",
+  favorite: true,
+  fields: [{ name: "PIN", value: "4321", type: 1 }],
+  ...extra,
+});
+
+test("a project is saved with the login, listed, and changes nothing else on it", async () => {
+  await withFakeBw(async ({ statePath, log, files }) => {
+    await setUp(files);
+    const first = await linkVaultProject({ item: "tyler\u2019s supabase", project: " lash-booking " });
+    assert.deepEqual(first.projects, ["lash-booking"]);
+    await linkVaultProject({ item: "Tyler's Supabase", project: "address-tool" });
+    const listed = (await listVaultItems()).find(i => i.name === "Tyler's Supabase");
+    assert.deepEqual(listed, { name: "Tyler's Supabase", sites: ["supabase.com"], askFirst: true, projects: ["lash-booking", "address-tool"] });
+    const saved = JSON.parse(await readFile(statePath, "utf8")).items.find((i: { id: string }) => i.id === "i-supa-tyler");
+    assert.deepEqual(saved, supabase({ fields: [{ name: "PIN", value: "4321", type: 1 }, { name: "Projects", value: "lash-booking, address-tool", type: 0 }] }));
+    const entries = await log();
+    assertNoSecretsInArgv(entries);
+    assert.ok(entries.every(e => !e.args.join(" ").includes(SUPABASE_PW)));
+    assert.doesNotMatch(JSON.stringify([first, listed]), /supabase-pw|4321/);
+  }, { items: [supabase()] });
+});
+
+test("adding a known project or removing an unknown one edits nothing", async () => {
+  await withFakeBw(async ({ log, files }) => {
+    await setUp(files);
+    assert.deepEqual((await linkVaultProject({ item: "Tyler's Supabase", project: "Lash-Booking" })).projects, ["lash-booking"]);
+    assert.deepEqual((await linkVaultProject({ item: "Tyler's Supabase", project: "other", remove: true })).projects, ["lash-booking"]);
+    assert.ok((await log()).every(e => e.args[0] !== "edit"));
+    assert.equal((await linkVaultProject({ item: "Tyler's Supabase", project: "LASH-booking", remove: true })).projects, undefined);
+  }, { items: [supabase({ fields: [{ name: "projects", value: "lash-booking", type: 0 }] })] });
+});
+
+test("a project waits for another agent's change to finish before reading the login", async () => {
+  await withFakeBw(async ({ home, log, files }) => {
+    await setUp(files);
+    const release = await acquireLock(join(home, "vault", "projects.lock"));
+    const before = (await log()).length;
+    const linking = linkVaultProject({ item: "Tyler's Supabase", project: "one" });
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    assert.ok((await log()).slice(before).every(e => e.args[0] === "status"), "nothing is read or saved while another agent holds the lock");
+    await release();
+    assert.deepEqual((await linking).projects, ["one"]);
+  }, { items: [supabase()] });
+});
+
+test("a crashed agent's lock doesn't block saving a project", async () => {
+  await withFakeBw(async ({ home, files }) => {
+    await setUp(files);
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    await writeFile(join(home, "vault", "projects.lock"), JSON.stringify({ pid: gone, acquiredAt: new Date().toISOString() }));
+    const started = Date.now();
+    assert.deepEqual((await linkVaultProject({ item: "Tyler's Supabase", project: "one" })).projects, ["one"]);
+    assert.ok(Date.now() - started < 30_000);
+  }, { items: [supabase()] });
+});
+
+test("a project added on another computer meanwhile is kept", async () => {
+  await withFakeBw(async ({ files }) => {
+    await setUp(files);
+    assert.deepEqual((await linkVaultProject({ item: "Tyler's Supabase", project: "beta" })).projects, ["alpha", "from-laptop", "beta"]);
+    assert.deepEqual((await listVaultItems())[0]!.projects, ["alpha", "from-laptop", "beta"]);
+  }, {
+    items: [supabase({ fields: [{ name: "Projects", value: "alpha", type: 0 }] })],
+    changedBeforeGet: [supabase({ fields: [{ name: "Projects", value: "alpha, from-laptop", type: 0 }] })],
+  });
+});
+
+test("sign-in says which projects the account has", async () => {
+  await withFakeBw(async ({ files }) => {
+    await setUp(files);
+    const result = await signInFromVault(fakePage("https://supabase.com/dashboard/sign-in"), { item: "Tyler's Supabase", userConfirmed: true });
+    assert.deepEqual(result.projects, ["lash-booking"]);
+  }, { items: [supabase({ fields: [{ name: "Projects", value: "lash-booking", type: 0 }] })] });
+});
+
+test("a hidden Projects field is never read, and bad names are refused", async () => {
+  await withFakeBw(async ({ files }) => {
+    await setUp(files);
+    assert.equal((await listVaultItems())[0]!.projects, undefined);
+    for (const project of ["", "a,b", "a\nb", "x".repeat(101)]) {
+      await assert.rejects(linkVaultProject({ item: "Tyler's Supabase", project }), (e: VaultError) => e.code === "bad_input");
+    }
+  }, { items: [supabase({ fields: [{ name: "Projects", value: "secret", type: 1 }] })] });
+});
+
+test("a project isn't saved over an out-of-date copy when Bitwarden can't be reached", async () => {
+  await withFakeBw(async ({ statePath, log, files }) => {
+    await setUp(files);
+    const state = JSON.parse(await readFile(statePath, "utf8"));
+    await writeFile(statePath, JSON.stringify({ ...state, syncError: "FetchError: getaddrinfo ENOTFOUND api.bitwarden.com" }));
+    await assert.rejects(linkVaultProject({ item: "Tyler's Supabase", project: "lash-booking" }), (e: VaultError) => e.code === "offline");
+    assert.ok((await log()).every(e => e.args[0] !== "edit"));
+  }, { items: [supabase()] });
 });

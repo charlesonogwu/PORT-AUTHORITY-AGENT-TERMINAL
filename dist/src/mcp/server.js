@@ -13,7 +13,7 @@ import { PageControlError, openPageController } from "../core/pagecontrol.js";
 import { createSupervisorClient } from "../supervisor/client.js";
 import { launchPersistentBrowser } from "../supervisor/routing.js";
 import { rememberSavedLogin, findSavedLogins } from "../core/saved-logins.js";
-import { VaultError, listVaultItems, signInFromVault, vaultStatus } from "../core/vault.js";
+import { VaultError, linkVaultProject, listVaultItems, signInFromVault, vaultStatus } from "../core/vault.js";
 /**
  * Build the MCP server, registering one tool per CLI verb. The MCP server
  * shares the same core library as the CLI, so behaviour stays consistent.
@@ -635,7 +635,8 @@ export function buildMcpServer() {
     server.registerTool("vault_list", {
         title: "List the saved logins in the vault",
         description: "List saved logins by name (e.g. \"John's Amazon\"), with the sites each may be used on and whether it is Ask first. " +
-            "Use it to map what the user said to an exact item name. Never returns passwords; Ask first items also omit the username.",
+            "Use it to map what the user said to an exact item name. projects names the projects each account is used for: use it to answer " +
+            "\"which projects are on Tyler's Supabase\" and to pick the account for a project when a service has several. Never returns passwords; Ask first items also omit the username.",
         inputSchema: {},
     }, async () => vaultCall(async () => ({ items: await listVaultItems() })));
     server.registerTool("vault_sign_in", {
@@ -677,6 +678,20 @@ export function buildMcpServer() {
             await page?.close();
         }
     });
+    server.registerTool("vault_link_project", {
+        title: "Remember which project uses a vault login",
+        description: "Add a project to the list saved with a vault login (or take it off with remove: true), so agents on every computer know which " +
+            "account that project lives in, e.g. \"lash-booking\" on \"Tyler's Supabase\". Call it when you create a project in an account, or have " +
+            "seen it there while signed in. Use the project's name as the service shows it; never store keys, passwords or connection strings. " +
+            "Changes nothing else on the login and returns no secrets.",
+        inputSchema: {
+            item: z.string().min(1).describe("Exact vault item name, e.g. \"Tyler's Supabase\"."),
+            project: z.string().min(1).max(100).describe("Project name without commas, e.g. \"lash-booking\"."),
+            remove: z.boolean().optional().describe("Take the project off the list instead, when it was deleted or moved."),
+        },
+    }, async (args) => vaultCall(async () => ({
+        item: await linkVaultProject({ item: args.item, project: args.project, ...(args.remove === true ? { remove: true } : {}) }),
+    })));
     server.registerTool("scan_ports", {
         title: "Scan listening ports",
         description: "Return every TCP port currently listening on the local machine, with the process name and command line where available. This is the raw scanner view — used internally by check_lane and doctor — exposed for agents that want to inspect the live port table directly. Use the optional `port` filter to restrict to a single port, or `portRange` for a range.",

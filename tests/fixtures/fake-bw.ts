@@ -16,7 +16,8 @@ interface FakeItem {
   name: string;
   type: number;
   folderId: string | null;
-  login?: { username?: string | null; password?: string | null; uris?: Array<{ uri: string; match: number | null }> };
+  fields?: Array<{ name: string | null; value: string | null; type: number }> | null;
+  login?: { username?: string | null; password?: string | null; autofillOnPageLoad?: boolean; uris?: Array<{ uri: string; match: number | null }> };
 }
 
 interface FakeState {
@@ -27,6 +28,8 @@ interface FakeState {
   items: FakeItem[];
   /** Items that only appear after `bw sync`, as if added on another device. */
   pendingItems?: FakeItem[];
+  /** Items another agent's sync brings in just before the next `bw get`. */
+  changedBeforeGet?: FakeItem[];
   folders: Array<{ id: string; name: string }>;
   syncCount: number;
   /** When set, `bw sync` fails with this message, like an outage or a revoked key. */
@@ -151,6 +154,30 @@ switch (command) {
     }
     fail(`unknown list ${sub}`);
     break;
+  case "get": {
+    requireUnlocked();
+    for (const changed of state.changedBeforeGet ?? []) state.items = state.items.map(it => (it.id === changed.id ? changed : it));
+    delete state.changedBeforeGet;
+    save();
+    const found = sub === "item" ? state.items.find(it => it.id === args[2]) : undefined;
+    if (!found) fail("Not found.");
+    // The real CLI's export leaves this setting out.
+    const { autofillOnPageLoad: _hidden, ...login } = found!.login ?? {};
+    out({ ...found, login });
+    break;
+  }
+  case "edit": {
+    requireUnlocked();
+    const at = sub === "item" ? state.items.findIndex(it => it.id === args[2]) : -1;
+    if (at < 0) fail("Not found.");
+    const sent = JSON.parse(Buffer.from(stdin.trim(), "base64").toString("utf8")) as FakeItem;
+    // Like the real CLI: a login that is sent replaces the saved one whole; one left out is kept.
+    const edited: FakeItem = { ...sent, id: args[2]!, login: sent.login ?? state.items[at]!.login };
+    state.items[at] = edited;
+    save();
+    out(edited);
+    break;
+  }
   case "create": {
     requireUnlocked();
     const raw = args[2] ?? stdin.trim();
