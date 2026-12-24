@@ -137,6 +137,39 @@ test("a locked vault is reported by vault_status and refused by vault_list and v
   });
 });
 
+test("with Bitwarden unreachable, vault_list answers from the last copy and vault_link_project saves nothing", async () => {
+  await withVaultServer(async ({ home, statePath, call, bwCommands }) => {
+    await connect();
+    const state = JSON.parse(await readFile(statePath, "utf8"));
+    await writeFile(statePath, JSON.stringify({ ...state, syncError: "FetchError: request failed, reason: getaddrinfo ENOTFOUND vault.example.com" }));
+    // Forget the last sync, so that listing tries to sync again.
+    await writeFile(join(home, "vault", "state.json"), "{}");
+    const before = (await bwCommands()).length;
+    const list = (await call("vault_list")).json();
+    assert.equal(list.ok, true);
+    assert.deepEqual(list.items[0], EXAMPLE_ENTRY);
+    assert.ok((await bwCommands()).slice(before).includes("sync --force"), "listing tried to sync");
+    const link = (await call("vault_link_project", { item: "Example Login", project: "demo-project" })).json();
+    assert.equal(link.ok, false);
+    assert.equal(link.code, "offline");
+    assert.ok(!(await bwCommands()).includes("edit item"), "nothing was saved");
+  });
+});
+
+test("Bitwarden output that can't be read is reported without repeating it", async () => {
+  await withVaultServer(async ({ home, call }) => {
+    const broken = join(home, "broken-bw.mjs");
+    await writeFile(broken, `process.stdout.write(${JSON.stringify(`unexpected ${EXAMPLE_PW}`)});`);
+    process.env.PORTPILOT_BW = broken;
+    for (const [tool, args] of [["vault_status", {}], ["vault_list", {}], ["vault_link_project", { item: "Example Login", project: "demo-project" }]] as const) {
+      const reply = await call(tool, args);
+      assert.equal(reply.json().ok, false, tool);
+      assert.equal(reply.json().code, "bw_failed", tool);
+      assertNoSecrets(reply.text);
+    }
+  });
+});
+
 // ── what an agent may see ──────────────────────────────────────────────────
 
 test("vault_status on a connected computer returns no password, API key or session", async () => {
@@ -174,10 +207,33 @@ test("vault_link_project adds and removes a project, returns no secret and keeps
     assert.deepEqual((await call("vault_list")).json().items[0].projects, ["demo-project"]);
     const removed = await call("vault_link_project", { item: "Example Login", project: "demo-project", remove: true });
     assert.deepEqual(removed.json(), { ok: true, item: EXAMPLE_ENTRY });
-    assertNoSecrets(added.text + removed.text);
+    const guarded = await call("vault_link_project", { item: "Guarded Login", project: "demo-project" });
+    assert.deepEqual(guarded.json().item, { name: "Guarded Login", sites: ["guarded.example.com"], askFirst: true, projects: ["demo-project"] });
+    assertNoSecrets(added.text + removed.text + guarded.text, ["guarded-user"]);
     const item = JSON.parse(await readFile(statePath, "utf8")).items.find((i: { id: string }) => i.id === "i-example");
     assert.equal(item.login.password, EXAMPLE_PW);
     assert.deepEqual(item.fields, [{ name: "PIN", value: HIDDEN_FIELD, type: 1 }]);
+  });
+});
+
+test("vault_link_project never guesses: unknown and repeated names come back with a code and details", async () => {
+  await withVaultServer(async ({ statePath, call, bwCommands }) => {
+    await connect();
+    const unknown = await call("vault_link_project", { item: "Example", project: "demo-project" });
+    assert.equal(unknown.json().ok, false);
+    assert.equal(unknown.json().code, "item_not_found");
+    assert.deepEqual(unknown.json().details, { similar: ["Example Login"] });
+
+    const state = JSON.parse(await readFile(statePath, "utf8"));
+    const twin = { ...state.items[0], id: "i-twin", login: { ...state.items[0].login, uris: [{ uri: "https://other.example.com", match: null }] } };
+    await writeFile(statePath, JSON.stringify({ ...state, items: [...state.items, twin] }));
+    const repeated = await call("vault_link_project", { item: "Example Login", project: "demo-project" });
+    assert.equal(repeated.json().ok, false);
+    assert.equal(repeated.json().code, "ambiguous_item");
+    assert.deepEqual(repeated.json().details, { sites: [["www.example.com"], ["other.example.com"]] });
+
+    assertNoSecrets(unknown.text + repeated.text);
+    assert.ok(!(await bwCommands()).includes("edit item"), "nothing was saved");
   });
 });
 
