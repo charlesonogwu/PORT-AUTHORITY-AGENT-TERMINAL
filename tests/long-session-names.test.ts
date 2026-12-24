@@ -6,7 +6,7 @@ import { withTempHome } from "./helpers.js";
 import { allocateLane, type AllocateOptions } from "../src/core/allocator.js";
 import { type Lane, sessionSlug } from "../src/core/lane.js";
 import { profilesDir, registryPath } from "../src/core/paths.js";
-import { findLane, listLanes, resolveLaneSelector, setLaneStatus, updateRegistry } from "../src/core/registry.js";
+import { AmbiguousLaneError, findLane, listLanes, resolveLaneSelector, setLaneStatus, updateRegistry } from "../src/core/registry.js";
 
 const CWD = "/tmp/proj";
 const STEM = "compare-three-suppliers-for-the-spring-c"; // 40 characters
@@ -168,6 +168,38 @@ test("asking for a second browser leaves an existing lane the default for its na
     assert.notEqual(second.lane.id, "lane_old");
     assert.equal((await reserve(LONG_A)).lane.id, "lane_old");
     assert.equal((await reserve(LONG_A, { browser: "firefox" })).lane.id, second.lane.id);
+  });
+});
+
+test("a released lane in another browser does not hide the lane on an existing profile", async () => {
+  await withTempHome(async () => {
+    const dir = profile(`claude-proj-${STEM}`);
+    await mkdir(dir, { recursive: true });
+    const firefox = await reserve(LONG_A, { browser: "firefox" });
+    const chrome = await reserve(LONG_A, { browser: "chrome" });
+    assert.equal(chrome.lane.chromeProfileDir, dir);
+
+    // Both open: a lookup asks which one, and a reservation takes the default browser's.
+    await assert.rejects(find(LONG_A), AmbiguousLaneError);
+    assert.equal((await reserve(LONG_A)).lane.id, chrome.lane.id);
+    assert.equal((await reserve(LONG_A, { browser: "firefox" })).lane.id, firefox.lane.id);
+
+    await setLaneStatus(firefox.lane.id, "released");
+    assert.equal((await find(LONG_A))?.id, chrome.lane.id);
+    assert.equal((await reserve(LONG_A)).lane.id, chrome.lane.id);
+
+    // With both released, the existing profile is still the one that comes back.
+    await setLaneStatus(chrome.lane.id, "released");
+    assert.equal((await reserve(LONG_A)).lane.chromeProfileDir, dir);
+  });
+});
+
+test("an open lane stored under exactly the given name wins over a released one", async () => {
+  await withTempHome(async () => {
+    const whole = "y".repeat(39);
+    await oldRegistry(oldLane("lane_released", whole, { status: "released" }), oldLane("lane_old", `${whole}-`));
+    assert.equal((await find(`${whole}-`))?.id, "lane_old");
+    assert.equal((await reserve(`${whole}-`)).lane.id, "lane_old");
   });
 });
 

@@ -135,7 +135,11 @@ function takenProfileDirs(lanes) {
     }
     return out;
 }
-const samePath = (a, b) => a.toLowerCase() === b.toLowerCase();
+function samePath(a, b) {
+    const left = normalizeCwd(a);
+    const right = normalizeCwd(b);
+    return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
 async function isDirectory(path) {
     return stat(path).then((info) => info.isDirectory(), () => false);
 }
@@ -152,19 +156,28 @@ function lanesFor(lanes, owner, cwd) {
 async function sessionIdFor(lanes, req) {
     const id = sessionSlug(req.name);
     const inFolder = lanesFor(lanes, req.owner, req.cwd);
-    const related = inFolder.filter((l) => !req.browser || laneBrowser(l) === req.browser);
-    if (related.some((l) => laneSessionId(l) === id))
-        return id;
-    const open = related.filter((l) => l.status !== "released");
+    const openAnywhere = inFolder.filter((l) => l.status !== "released");
+    const open = openAnywhere.filter((l) => !req.browser || laneBrowser(l) === req.browser);
     // A stored id handed back as it is, such as a cut name that ends in a hyphen.
     if (req.name && open.some((l) => l.sessionId === req.name))
         return req.name;
     const cut = cutSessionSlug(req.name);
     if (cut === undefined)
         return id;
-    const sameCut = open.filter((l) => laneSessionId(l) === cut);
-    if (sameCut.length > 0)
-        return sameCut.some((l) => !l.sessionIdWhole) ? cut : id;
+    const isCurrent = (l) => laneSessionId(l) === id;
+    const isCut = (l) => laneSessionId(l) === cut && !l.sessionIdWhole;
+    const inNewLaneBrowser = (l) => laneBrowser(l) === req.newLaneBrowser;
+    if (open.some(isCurrent)) {
+        const preferCut = open.some((l) => isCut(l) && inNewLaneBrowser(l)) && !open.some((l) => isCurrent(l) && inNewLaneBrowser(l));
+        return preferCut ? cut : id;
+    }
+    if (open.some(isCut))
+        return cut;
+    if (open.some((l) => laneSessionId(l) === cut))
+        return id;
+    // Nothing open to reconnect to: look for what this name used before in the browser it is about to get.
+    if (inFolder.some((l) => isCurrent(l) && inNewLaneBrowser(l)))
+        return id;
     const dir = buildProfileDir(req.owner, req.cwd, cut, takenProfileDirs(lanes), undefined, req.newLaneBrowser);
     if (req.profileDir && !samePath(req.profileDir, dir))
         return id;
@@ -172,9 +185,7 @@ async function sessionIdFor(lanes, req) {
     if (!madeForWholeName && (await isDirectory(dir)))
         return cut;
     // Nothing for this browser yet: stay with the session's lane in another browser.
-    if (inFolder.some((l) => laneSessionId(l) === id))
-        return id;
-    return inFolder.some((l) => l.status !== "released" && laneSessionId(l) === cut && !l.sessionIdWhole) ? cut : id;
+    return !openAnywhere.some(isCurrent) && openAnywhere.some(isCut) ? cut : id;
 }
 /** Whether a new lane's 40-character id is certainly not an older version's cut name. */
 async function isWholeSessionId(lanes, owner, cwd, sessionId, profileDir) {
@@ -186,11 +197,7 @@ async function isWholeSessionId(lanes, owner, cwd, sessionId, profileDir) {
     return !(await isDirectory(profileDir));
 }
 function sameBrowserProfile(a, b) {
-    if (laneBrowser(a) !== laneBrowser(b))
-        return false;
-    const left = normalizeCwd(a.chromeProfileDir);
-    const right = normalizeCwd(b.chromeProfileDir);
-    return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+    return laneBrowser(a) === laneBrowser(b) && samePath(a.chromeProfileDir, b.chromeProfileDir);
 }
 function retireProfileDuplicates(lanes, keeper) {
     return lanes.map((lane) => {
@@ -322,7 +329,7 @@ export async function allocateLane(opts) {
     // listing processes, which takes a moment.
     const live = resolvePortTruth(opts.portTruth, observationsProvided);
     const known = live ? await listLanes() : [];
-    const likelySessionId = await pickSessionId(known);
+    const likelySessionId = live ? await pickSessionId(known) : DEFAULT_SESSION_ID;
     const verdictObservations = live
         ? await confirmObservations(known
             .filter((lane) => lane.id === opts.laneId || laneMatchesKey(lane, ownerCanonical, cwdIdentity(opts.cwd), likelySessionId))

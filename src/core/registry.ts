@@ -63,17 +63,15 @@ export function normalizeProfilePurpose(value: string): string {
 
 /**
  * The lanes belonging to a session name: those stored under exactly that id,
- * else under the id the name gets today, else under the id an older version
- * cut it down to.
+ * else those under the id the name gets today or the id an older version cut
+ * it down to.
  */
 function lanesOfSession(lanes: Lane[], name: string): Lane[] {
   const stored = lanes.filter((lane) => laneSessionId(lane) === name);
   if (stored.length > 0) return stored;
   const id = sessionSlug(name);
-  const current = lanes.filter((lane) => laneSessionId(lane) === id);
-  if (current.length > 0) return current;
   const cut = cutSessionSlug(name);
-  return cut === undefined ? [] : lanes.filter((lane) => laneSessionId(lane) === cut && !lane.sessionIdWhole);
+  return lanes.filter((lane) => laneSessionId(lane) === id || (laneSessionId(lane) === cut && !lane.sessionIdWhole));
 }
 
 export function filterLanes(lanes: Lane[], filter: LaneFilter): Lane[] {
@@ -87,10 +85,7 @@ export function filterLanes(lanes: Lane[], filter: LaneFilter): Lane[] {
   const candidates = lanes.filter((lane) => {
     if (owner && canonicalizeOwner(lane.owner).canonical !== owner) return false;
     if (cwd && cwdIdentity(lane.cwd) !== cwd) return false;
-    return !filter.browser || laneBrowser(lane) === filter.browser;
-  });
-  const ofSession = typeof filter.sessionId === "string" ? lanesOfSession(candidates, filter.sessionId) : candidates;
-  return ofSession.filter((lane) => {
+    if (filter.browser && laneBrowser(lane) !== filter.browser) return false;
     if (filter.purpose) {
       const purpose = normalizeProfilePurpose(filter.purpose);
       if (!purpose || !(lane.profilePurposes ?? []).some((item) => normalizeProfilePurpose(item) === purpose)) return false;
@@ -99,6 +94,8 @@ export function filterLanes(lanes: Lane[], filter: LaneFilter): Lane[] {
     if (!filter.includeReleased && !wantStatuses && lane.status === "released") return false;
     return true;
   });
+  // Last, so a lane the filter leaves out never hides one it keeps.
+  return typeof filter.sessionId === "string" ? lanesOfSession(candidates, filter.sessionId) : candidates;
 }
 
 export async function rememberLaneProfile(
