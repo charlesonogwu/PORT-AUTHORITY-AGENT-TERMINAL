@@ -203,6 +203,50 @@ test("an open lane stored under exactly the given name wins over a released one"
   });
 });
 
+test("a cut name that ends in a hyphen is not mistaken for the shorter name", async () => {
+  const short = "fix-authentication-token-refresh-on-the"; // 39 characters
+  for (const browser of ["chrome", undefined] as const) {
+    await withTempHome(async () => {
+      await oldRegistry(oldLane("lane_short", short));
+      await mkdir(profile(`claude-proj-${short}-`), { recursive: true });
+      const { lane } = await reserve(`${short}-dashboard`, browser ? { browser } : {});
+      assert.notEqual(lane.id, "lane_short");
+      assert.equal(basename(lane.chromeProfileDir), `claude-proj-${short}-`);
+      assert.equal((await listLanes()).find(l => l.id === "lane_short")?.sessionId, short);
+      assert.equal((await reserve(`${short}-dashboard`, browser ? { browser } : {})).lane.id, lane.id);
+      assert.equal((await reserve(short)).lane.id, "lane_short");
+    });
+  }
+});
+
+test("an existing profile stays with its long name when another browser has the 40-character name", async () => {
+  for (const defaultBrowser of ["chrome", "firefox"]) {
+    await withTempHome(async (home) => {
+      const dir = profile(`claude-proj-${STEM}`);
+      await mkdir(dir, { recursive: true });
+      const firefox = await reserve(STEM, { browser: "firefox" });
+      const chrome = await reserve(LONG_A, { browser: "chrome" });
+      assert.equal(chrome.lane.chromeProfileDir, dir);
+      assert.equal(chrome.lane.sessionIdWhole, undefined);
+      await writeFile(join(home, "config.json"), JSON.stringify({ defaultBrowser }));
+      assert.equal((await find(LONG_A))?.id, chrome.lane.id);
+      assert.equal((await reserve(LONG_A)).lane.id, chrome.lane.id);
+      assert.equal((await reserve(STEM, { browser: "firefox" })).lane.id, firefox.lane.id);
+    });
+  }
+});
+
+test("reserving an existing profile by its 40-character id leaves it to the long name too", async () => {
+  await withTempHome(async () => {
+    const dir = profile(`claude-proj-${STEM}`);
+    await mkdir(dir, { recursive: true });
+    await reserve(STEM, { browser: "firefox" });
+    const chrome = await reserve(STEM, { browser: "chrome" });
+    assert.equal(chrome.lane.chromeProfileDir, dir);
+    assert.equal((await reserve(LONG_A, { browser: "chrome" })).lane.id, chrome.lane.id);
+  });
+});
+
 test("a registry of ordinary lanes resolves exactly as before and is not rewritten", async () => {
   await withTempHome(async () => {
     const lanes = [
