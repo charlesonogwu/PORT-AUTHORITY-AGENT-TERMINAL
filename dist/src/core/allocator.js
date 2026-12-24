@@ -173,7 +173,7 @@ async function sessionIdFor(lanes, req) {
     }
     if (open.some(isCut))
         return cut;
-    if (open.some((l) => laneSessionId(l) === cut))
+    if (open.some((l) => laneSessionId(l) === cut && inNewLaneBrowser(l)))
         return id;
     // Nothing open to reconnect to: look for what this name used before in the browser it is about to get.
     if (inFolder.some((l) => isCurrent(l) && inNewLaneBrowser(l)))

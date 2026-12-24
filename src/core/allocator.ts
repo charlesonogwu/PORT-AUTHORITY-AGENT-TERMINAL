@@ -270,7 +270,7 @@ async function sessionIdFor(lanes: Lane[], req: SessionRequest): Promise<string>
     return preferCut ? cut : id;
   }
   if (open.some(isCut)) return cut;
-  if (open.some((l) => laneSessionId(l) === cut)) return id;
+  if (open.some((l) => laneSessionId(l) === cut && inNewLaneBrowser(l))) return id;
   // Nothing open to reconnect to: look for what this name used before in the browser it is about to get.
   if (inFolder.some((l) => isCurrent(l) && inNewLaneBrowser(l))) return id;
   const dir = buildProfileDir(req.owner, req.cwd, cut, takenProfileDirs(lanes), undefined, req.newLaneBrowser);

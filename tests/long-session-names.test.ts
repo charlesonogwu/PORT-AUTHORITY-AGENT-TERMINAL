@@ -247,6 +247,28 @@ test("reserving an existing profile by its 40-character id leaves it to the long
   });
 });
 
+test("a stored id that ends in a hyphen never finds the shorter name's lane", async () => {
+  await withTempHome(async () => {
+    const short = "fix-authentication-token-refresh-on-the"; // 39 characters
+    await oldRegistry(oldLane("lane_old", `${short}-`, { status: "released" }), oldLane("lane_short", short));
+    assert.equal(await find(`${short}-`), undefined);
+    assert.equal((await find(`${short}-`, true))?.id, "lane_old");
+    assert.equal((await find(short))?.id, "lane_short");
+  });
+});
+
+test("a 40-character name open in another browser does not hide a long name's existing profile", async () => {
+  await withTempHome(async () => {
+    const dir = profile(`claude-proj-${STEM}`);
+    await mkdir(dir, { recursive: true });
+    const firefox = await reserve(STEM, { browser: "firefox" });
+    assert.equal(firefox.lane.sessionIdWhole, true);
+    const { lane } = await reserve(LONG_A);
+    assert.equal(lane.chromeProfileDir, dir);
+    assert.equal((await reserve(LONG_A)).lane.id, lane.id);
+  });
+});
+
 test("a registry of ordinary lanes resolves exactly as before and is not rewritten", async () => {
   await withTempHome(async () => {
     const lanes = [

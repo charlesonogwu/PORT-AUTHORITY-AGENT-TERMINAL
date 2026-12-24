@@ -12,6 +12,7 @@ import {
   normalizeCwd,
   nowIso,
   laneBrowser,
+  SESSION_ID_MAX,
   sessionSlug,
 } from "./lane.js";
 import { lockPath, registryPath } from "./paths.js";
@@ -69,6 +70,8 @@ export function normalizeProfilePurpose(value: string): string {
 function lanesOfSession(lanes: Lane[], name: string): Lane[] {
   const stored = lanes.filter((lane) => laneSessionId(lane) === name);
   if (stored.length > 0) return stored;
+  // A stored id cut right after a word: without its hyphen it would name another session.
+  if (name.length === SESSION_ID_MAX && /^[a-z0-9]+(-[a-z0-9]+)*-$/.test(name)) return [];
   const id = sessionSlug(name);
   const cut = cutSessionSlug(name);
   return lanes.filter((lane) => laneSessionId(lane) === id || (laneSessionId(lane) === cut && !lane.sessionIdWhole));
