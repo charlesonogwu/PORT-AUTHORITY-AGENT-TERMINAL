@@ -1,10 +1,12 @@
 import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { VaultError, bwDataDir, bwEncode, bwFailure, parseBwJson, resolveBw, runBw, vaultDir, withBwLock, withVaultLock } from "./bitwarden-cli.js";
-import { renameWithRetry } from "./lockfile.js";
+import { BidiError } from "./bidi.js";
+import { CdpError, PAGE_CHANGED_MESSAGE } from "./cdp.js";
+import { LockError, renameWithRetry } from "./lockfile.js";
 import { loginFillExpr } from "./pagejs.js";
-import { pickTab } from "./pagecontrol.js";
-import { defaultSecretStore } from "./secure-store.js";
+import { PageControlError, pickTab } from "./pagecontrol.js";
+import { SecretStoreError, defaultSecretStore } from "./secure-store.js";
 import { changeProjects, checkProjectName, projectsOf, withProjects } from "./vault-projects.js";
 import { allowedHostsFor, loginRulesFor, needsConfirmation, normalizeItemName, selectVaultItem, urlAllowed, } from "./vault-match.js";
 /**
@@ -22,6 +24,14 @@ import { allowedHostsFor, loginRulesFor, needsConfirmation, normalizeItemName, s
  * it to renew its sign-in; `disconnectVault` logs out and removes it.
  */
 export { VaultError } from "./bitwarden-cli.js";
+/** PortPilot's own errors, whose messages are written for the reader. */
+const KNOWN_ERRORS = [VaultError, SecretStoreError, PageControlError, CdpError, BidiError, LockError];
+/** What to tell the caller when a vault request fails: our own errors as they are, one fixed sentence for anything else. */
+export function vaultErrorText(err) {
+    return KNOWN_ERRORS.some(known => err instanceof known)
+        ? err.message
+        : "the vault request failed unexpectedly; check `portpilot vault status`, then try again";
+}
 /** Pull new logins from Bitwarden at most this often, unless a name isn't found. */
 const SYNC_MAX_AGE_MS = 10 * 60_000;
 const SESSION_FORMAT = /^[A-Za-z0-9+/=]+$/;
@@ -254,6 +264,17 @@ async function findItem(session, name) {
     return selection.item;
 }
 const PAGE_CODES = new Set(["site_mismatch", "no_login_fields", "selector_not_found", "not_a_password_field", "ambiguous_username_field"]);
+/** Run the fill in the page. Whatever goes wrong there is reported in fixed words. */
+async function typeLogin(page, input, tabId) {
+    try {
+        return await page.evalIsolatedJson(loginFillExpr(input), tabId);
+    }
+    catch (err) {
+        if (err instanceof CdpError && err.message === PAGE_CHANGED_MESSAGE)
+            throw err;
+        throw new VaultError("page_failed", "the browser couldn't finish typing the login; check what the page shows and any selectors you passed, then try again");
+    }
+}
 export async function signInFromVault(page, input) {
     const session = await requireSession();
     // Always sync first: the login may be new, or just moved into Ask first on another device.
@@ -277,13 +298,13 @@ export async function signInFromVault(page, input) {
         catch { /* keep the raw text */ }
         throw new VaultError("site_mismatch", `the tab is on ${site}, but "${item.name}" is saved for ${hosts.join(", ")}`, { site, allowed: hosts });
     }
-    const result = (await page.evalIsolatedJson(loginFillExpr({
+    const result = (await typeLogin(page, {
         rules,
         username: item.username,
         password: item.password,
         ...(input.usernameSelector ? { usernameSelector: input.usernameSelector } : {}),
         ...(input.passwordSelector ? { passwordSelector: input.passwordSelector } : {}),
-    }), tab.id));
+    }, tab.id));
     if (result?.ok !== true) {
         const code = PAGE_CODES.has(String(result?.code)) ? result.code : "no_login_fields";
         const why = {

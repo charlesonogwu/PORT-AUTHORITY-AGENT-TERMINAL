@@ -1,7 +1,7 @@
 import { ParsedArgs, flagBool, flagString } from "./args.js";
 import { openPageController, type PageController } from "../core/pagecontrol.js";
 import { resolveLaneSelector } from "../core/registry.js";
-import { VaultError, addVaultItem, connectVault, disconnectVault, linkVaultProject, listVaultItems, lockVault, setupVault, signInFromVault, vaultStatus, type VaultStatus } from "../core/vault.js";
+import { VaultError, addVaultItem, connectVault, disconnectVault, linkVaultProject, listVaultItems, lockVault, setupVault, signInFromVault, vaultErrorText, vaultStatus, type VaultStatus } from "../core/vault.js";
 import { PromptError, readHidden } from "./prompt.js";
 
 /**
@@ -147,7 +147,7 @@ export async function cmdVault(ctx: VaultCliContext): Promise<void> {
   try {
     await run(ctx, ctx.args.positional[0]);
   } catch (err) {
-    if (!(err instanceof VaultError)) throw err;
+    if (!(err instanceof VaultError)) throw new Error(vaultErrorText(err));
     if (ctx.json) ctx.stdout.write(JSON.stringify({ ok: false, code: err.code, error: err.message, ...(err.details ? { details: err.details } : {}) }, null, 2) + "\n");
     else ctx.stderr.write(`portpilot vault: ${err.message}\n`);
     process.exitCode = 2;

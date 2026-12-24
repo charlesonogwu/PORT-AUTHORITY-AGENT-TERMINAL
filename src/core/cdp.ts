@@ -20,6 +20,9 @@ export class CdpError extends Error {
   }
 }
 
+/** Why evalJsonIsolated gave up before running anything. */
+export const PAGE_CHANGED_MESSAGE = "the page changed before anything was typed; nothing was filled, so try again";
+
 export interface CdpTarget {
   id: string;
   url: string;
@@ -214,7 +217,7 @@ export class CdpClient {
    * sign-in pages' bot checks can detect it.)
    */
   async evalJsonIsolated(expression: string, worldName: string): Promise<unknown> {
-    const moved = () => new CdpError("the page changed before anything was typed; nothing was filled, so try again");
+    const moved = () => new CdpError(PAGE_CHANGED_MESSAGE);
     const frame = await this.mainFrame();
     const world = await this.send("Page.createIsolatedWorld", { frameId: frame.id, worldName, grantUniveralAccess: false });
     const contextId = world.executionContextId;

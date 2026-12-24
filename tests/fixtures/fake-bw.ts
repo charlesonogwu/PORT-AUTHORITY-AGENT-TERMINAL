@@ -36,6 +36,10 @@ interface FakeState {
   syncError?: string;
   /** This computer's clock runs ahead, so a plain `bw sync` wrongly decides nothing changed and still reports success. */
   clockAhead?: boolean;
+  /** Commands ("list items") that print this text and succeed, instead of their normal output. */
+  rawOutput?: Record<string, string>;
+  /** Commands that print this text on stderr and fail. */
+  rawError?: Record<string, string>;
 }
 
 interface FakeAccount {
@@ -91,6 +95,10 @@ function requireUnlocked(): void {
 }
 
 const [command, sub] = args;
+for (const name of [command ?? "", `${command} ${sub}`]) {
+  if (state.rawError?.[name] !== undefined) fail(state.rawError[name]);
+  if (state.rawOutput?.[name] !== undefined) out(state.rawOutput[name]);
+}
 switch (command) {
   case "status":
     out({ serverUrl: account.server, lastSync: null, userEmail: account.status === "unauthenticated" ? undefined : state.email, status: account.status === "unauthenticated" ? "unauthenticated" : unlocked() ? "unlocked" : "locked" });

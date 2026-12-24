@@ -11,6 +11,8 @@
 export declare class CdpError extends Error {
     constructor(message: string);
 }
+/** Why evalJsonIsolated gave up before running anything. */
+export declare const PAGE_CHANGED_MESSAGE = "the page changed before anything was typed; nothing was filled, so try again";
 export interface CdpTarget {
     id: string;
     url: string;

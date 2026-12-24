@@ -9,7 +9,7 @@
  *   - Calls are serialized with a lock file, because several agents' PortPilot
  *     servers share one Bitwarden data file.
  */
-export type VaultErrorCode = "bw_missing" | "not_set_up" | "locked" | "setup_failed" | "bw_failed" | "offline" | "bad_input" | "item_not_found" | "ambiguous_item" | "not_a_login" | "no_site" | "needs_confirmation" | "site_mismatch" | "no_login_fields" | "selector_not_found" | "not_a_password_field" | "ambiguous_username_field" | "duplicate_item";
+export type VaultErrorCode = "bw_missing" | "not_set_up" | "locked" | "setup_failed" | "bw_failed" | "offline" | "bad_input" | "item_not_found" | "ambiguous_item" | "not_a_login" | "no_site" | "needs_confirmation" | "site_mismatch" | "no_login_fields" | "selector_not_found" | "not_a_password_field" | "ambiguous_username_field" | "page_failed" | "duplicate_item";
 export declare class VaultError extends Error {
     readonly code: VaultErrorCode;
     readonly details?: Record<string, unknown> | undefined;
@@ -47,11 +47,11 @@ export declare function withBwLock<T>(fn: () => Promise<T>): Promise<T>;
 export declare function withVaultLock<T>(name: string, fn: () => Promise<T>): Promise<T>;
 /** Run one `bw` command under the vault lock. */
 export declare function runBw(run: BwRun): Promise<BwResult>;
-/** A short, secret-free reason from bw's stderr. Never include stdout: it can hold vault data. */
+/** A short reason for a failed call: a known phrase from bw's stderr, or the exit code. Everything else bw prints is left out. */
 export declare function bwReason(result: BwResult): string;
 /** Map a failed call to the right error: not logged in, locked, offline, or a plain failure. */
 export declare function bwFailure(what: string, result: BwResult): VaultError;
-/** Parse bw's JSON output, skipping any notice lines it prints first. */
+/** Parse bw's JSON output, skipping any notice lines it prints first. The error text is the same for all unreadable output. */
 export declare function parseBwJson<T>(stdout: string): T;
 /** Encode an object the way `bw create` expects on stdin. */
 export declare function bwEncode(value: unknown): string;

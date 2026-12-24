@@ -14,7 +14,7 @@ import { PageControlError, PageController, openPageController } from "../core/pa
 import { createSupervisorClient } from "../supervisor/client.js";
 import { launchPersistentBrowser } from "../supervisor/routing.js";
 import { rememberSavedLogin, findSavedLogins } from "../core/saved-logins.js";
-import { VaultError, linkVaultProject, listVaultItems, signInFromVault, vaultStatus } from "../core/vault.js";
+import { VaultError, linkVaultProject, listVaultItems, signInFromVault, vaultErrorText, vaultStatus } from "../core/vault.js";
 
 /**
  * Build the MCP server, registering one tool per CLI verb. The MCP server
@@ -755,7 +755,7 @@ export function buildMcpServer(): McpServer {
       if (err instanceof VaultError) {
         return jsonResult({ ok: false, code: err.code, error: err.message, ...(err.details ? { details: err.details } : {}) });
       }
-      return jsonResult({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      return jsonResult({ ok: false, error: vaultErrorText(err) });
     }
   }
 
