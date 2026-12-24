@@ -36,6 +36,7 @@ export type VaultErrorCode =
   | "selector_not_found"
   | "not_a_password_field"
   | "ambiguous_username_field"
+  | "page_failed"
   | "duplicate_item";
 
 export class VaultError extends Error {
@@ -225,10 +226,12 @@ export async function runBw(run: BwRun): Promise<BwResult> {
   return withBwLock(() => spawnBw(bw, run));
 }
 
-/** A short, secret-free reason from bw's stderr. Never include stdout: it can hold vault data. */
+/** Reasons bw gives that are worth passing on. Only the words matched here are ever repeated. */
+const KNOWN_REASON = /not found|not logged in|vault is locked|session key is invalid|mac failed|rate limit exceeded|(username or password|client_id or client_secret) is incorrect|invalid master password|error parsing the encoded request data|unauthorized|forbidden/i;
+
+/** A short reason for a failed call: a known phrase from bw's stderr, or the exit code. Everything else bw prints is left out. */
 export function bwReason(result: BwResult): string {
-  const line = result.stderr.split(/\r?\n/).map(l => l.trim()).find(Boolean) ?? `exit code ${result.code}`;
-  return line.slice(0, 200);
+  return KNOWN_REASON.exec(result.stderr)?.[0] ?? `exit code ${result.code}`;
 }
 
 /** What bw (Node's fetch underneath) prints when it can't reach the server. */
@@ -237,22 +240,25 @@ const NETWORK_FAILURE = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|E
 /** Map a failed call to the right error: not logged in, locked, offline, or a plain failure. */
 export function bwFailure(what: string, result: BwResult): VaultError {
   const reason = bwReason(result);
-  if (NETWORK_FAILURE.test(result.stderr)) return new VaultError("offline", `${what}: Bitwarden couldn't be reached (${reason})`);
+  const network = NETWORK_FAILURE.exec(result.stderr)?.[0];
+  if (network) return new VaultError("offline", `${what}: Bitwarden couldn't be reached (${network})`);
   if (/not logged in/i.test(reason)) return new VaultError("not_set_up", `${what}: this computer isn't connected to the vault yet; run portpilot vault setup`);
   if (/locked/i.test(reason)) return new VaultError("locked", `${what}: this computer's vault is locked; run portpilot vault setup to unlock it again`);
   return new VaultError("bw_failed", `${what}: ${reason}`);
 }
 
-/** Parse bw's JSON output, skipping any notice lines it prints first. */
+/** Parse bw's JSON output, skipping any notice lines it prints first. The error text is the same for all unreadable output. */
 export function parseBwJson<T>(stdout: string): T {
   const text = stdout.trim();
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    const start = text.search(/^[[{]/m);
-    if (start >= 0) return JSON.parse(text.slice(start)) as T;
-    throw new VaultError("bw_failed", "the Bitwarden CLI returned output PortPilot couldn't read");
+  const start = text.search(/^[[{]/m);
+  for (const candidate of start > 0 ? [text, text.slice(start)] : [text]) {
+    try {
+      return JSON.parse(candidate) as T;
+    } catch {
+      // Try the next candidate, or report below.
+    }
   }
+  throw new VaultError("bw_failed", "the Bitwarden CLI returned output PortPilot couldn't read");
 }
 
 /** Encode an object the way `bw create` expects on stdin. */

@@ -13,7 +13,7 @@ import { PageControlError, openPageController } from "../core/pagecontrol.js";
 import { createSupervisorClient } from "../supervisor/client.js";
 import { launchPersistentBrowser } from "../supervisor/routing.js";
 import { rememberSavedLogin, findSavedLogins } from "../core/saved-logins.js";
-import { VaultError, linkVaultProject, listVaultItems, signInFromVault, vaultStatus } from "../core/vault.js";
+import { VaultError, linkVaultProject, listVaultItems, signInFromVault, vaultErrorText, vaultStatus } from "../core/vault.js";
 /**
  * Build the MCP server, registering one tool per CLI verb. The MCP server
  * shares the same core library as the CLI, so behaviour stays consistent.
@@ -623,7 +623,7 @@ export function buildMcpServer() {
             if (err instanceof VaultError) {
                 return jsonResult({ ok: false, code: err.code, error: err.message, ...(err.details ? { details: err.details } : {}) });
             }
-            return jsonResult({ ok: false, error: err instanceof Error ? err.message : String(err) });
+            return jsonResult({ ok: false, error: vaultErrorText(err) });
         }
     }
     server.registerTool("vault_status", {
