@@ -16,6 +16,8 @@ import { type SecretStoreKind } from "./secure-store.js";
  */
 export { VaultError } from "./bitwarden-cli.js";
 export type { VaultErrorCode } from "./bitwarden-cli.js";
+/** What to tell the caller when a vault request fails: our own errors as they are, one fixed sentence for anything else. */
+export declare function vaultErrorText(err: unknown): string;
 export type VaultState = "not_set_up" | "locked" | "ready";
 export interface VaultStatus {
     bwInstalled: boolean;

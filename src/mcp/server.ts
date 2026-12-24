@@ -14,7 +14,7 @@ import { PageControlError, PageController, openPageController } from "../core/pa
 import { createSupervisorClient } from "../supervisor/client.js";
 import { launchPersistentBrowser } from "../supervisor/routing.js";
 import { rememberSavedLogin, findSavedLogins } from "../core/saved-logins.js";
-import { VaultError, linkVaultProject, listVaultItems, signInFromVault, vaultStatus } from "../core/vault.js";
+import { VaultError, linkVaultProject, listVaultItems, signInFromVault, vaultErrorText, vaultStatus } from "../core/vault.js";
 
 /**
  * Build the MCP server, registering one tool per CLI verb. The MCP server
@@ -67,7 +67,7 @@ export function buildMcpServer(): McpServer {
       title: "Open Chrome via portpilot in one call (chrome.ts entrypoint)",
       description:
         "Canonical entrypoint for chrome.ts / Chrome remote-debugging workflows under portpilot. " +
-        "When the user refers to a saved website login, call find_saved_login with cwd and website first, then call open with the exact returned laneId (immutable PPID). If no matches, stop; if ambiguous, ask the user. Never create a replacement profile for a saved login. Generic purpose tags are not confirmed logins. " +
+        "When the user refers to a saved website login, call find_saved_login with cwd and website first, then call open with the exact returned laneId (immutable PPID). If no matches, check vault_list and use vault_sign_in if the user's login is there, otherwise stop; if ambiguous, ask the user. Never create a replacement profile for a saved login unless you are signing in from the vault. Generic purpose tags are not confirmed logins. " +
         "All-in-one: reserves a lane (or reuses an existing one), launches Chrome bound to that lane's " +
         "debug port and dedicated user-data-dir, and navigates to the URL you supply. " +
         "USE THIS BEFORE OPENING A BROWSER OR CLAIMING BROWSER RESEARCH — calling it makes your session " +
@@ -755,7 +755,7 @@ export function buildMcpServer(): McpServer {
       if (err instanceof VaultError) {
         return jsonResult({ ok: false, code: err.code, error: err.message, ...(err.details ? { details: err.details } : {}) });
       }
-      return jsonResult({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      return jsonResult({ ok: false, error: vaultErrorText(err) });
     }
   }
 

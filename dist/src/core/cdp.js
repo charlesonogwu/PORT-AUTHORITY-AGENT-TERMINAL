@@ -17,6 +17,8 @@ export class CdpError extends Error {
         this.name = "CdpError";
     }
 }
+/** Why evalJsonIsolated gave up before running anything. */
+export const PAGE_CHANGED_MESSAGE = "the page changed before anything was typed; nothing was filled, so try again";
 /** List page-type targets on a CDP port. */
 export async function listCdpPages(port, timeoutMs = 5_000) {
     let res;
@@ -195,7 +197,7 @@ export class CdpClient {
      * sign-in pages' bot checks can detect it.)
      */
     async evalJsonIsolated(expression, worldName) {
-        const moved = () => new CdpError("the page changed before anything was typed; nothing was filled, so try again");
+        const moved = () => new CdpError(PAGE_CHANGED_MESSAGE);
         const frame = await this.mainFrame();
         const world = await this.send("Page.createIsolatedWorld", { frameId: frame.id, worldName, grantUniveralAccess: false });
         const contextId = world.executionContextId;
