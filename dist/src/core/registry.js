@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { REGISTRY_VERSION, isStale, laneSessionId, canonicalizeOwner, cwdIdentity, normalizeCwd, nowIso, laneBrowser, } from "./lane.js";
+import { REGISTRY_VERSION, isStale, laneSessionId, canonicalizeOwner, cutSessionSlug, cwdIdentity, normalizeCwd, nowIso, laneBrowser, sessionSlug, } from "./lane.js";
 import { lockPath, registryPath } from "./paths.js";
 import { atomicWriteJson, withLock } from "./lockfile.js";
 const EMPTY = { version: REGISTRY_VERSION, lanes: [] };
@@ -28,6 +28,22 @@ export async function listLanes() {
 export function normalizeProfilePurpose(value) {
     return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
 }
+/**
+ * The lanes belonging to a session name: those stored under exactly that id,
+ * else under the id the name gets today, else under the id an older version
+ * cut it down to.
+ */
+function lanesOfSession(lanes, name) {
+    const stored = lanes.filter((lane) => laneSessionId(lane) === name);
+    if (stored.length > 0)
+        return stored;
+    const id = sessionSlug(name);
+    const current = lanes.filter((lane) => laneSessionId(lane) === id);
+    if (current.length > 0)
+        return current;
+    const cut = cutSessionSlug(name);
+    return cut === undefined ? [] : lanes.filter((lane) => laneSessionId(lane) === cut && !lane.sessionIdWhole);
+}
 export function filterLanes(lanes, filter) {
     const wantStatuses = Array.isArray(filter.status)
         ? filter.status
@@ -35,17 +51,16 @@ export function filterLanes(lanes, filter) {
             ? [filter.status]
             : null;
     const cwd = filter.cwd ? cwdIdentity(filter.cwd) : null;
-    const wantSession = typeof filter.sessionId === "string" ? filter.sessionId : null;
     const owner = filter.owner ? canonicalizeOwner(filter.owner).canonical : null;
-    return lanes.filter((lane) => {
+    const candidates = lanes.filter((lane) => {
         if (owner && canonicalizeOwner(lane.owner).canonical !== owner)
             return false;
         if (cwd && cwdIdentity(lane.cwd) !== cwd)
             return false;
-        if (wantSession !== null && laneSessionId(lane) !== wantSession)
-            return false;
-        if (filter.browser && laneBrowser(lane) !== filter.browser)
-            return false;
+        return !filter.browser || laneBrowser(lane) === filter.browser;
+    });
+    const ofSession = typeof filter.sessionId === "string" ? lanesOfSession(candidates, filter.sessionId) : candidates;
+    return ofSession.filter((lane) => {
         if (filter.purpose) {
             const purpose = normalizeProfilePurpose(filter.purpose);
             if (!purpose || !(lane.profilePurposes ?? []).some((item) => normalizeProfilePurpose(item) === purpose))

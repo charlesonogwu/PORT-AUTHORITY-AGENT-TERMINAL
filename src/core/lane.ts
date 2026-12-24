@@ -5,6 +5,7 @@
  * a Chrome profile directory, and metadata identifying who owns it.
  */
 
+import { createHash } from "node:crypto";
 import { posix, win32 } from "node:path";
 import type { SavedLoginScope } from "./saved-logins.js";
 
@@ -54,6 +55,9 @@ export interface Lane {
    * `DEFAULT_SESSION_ID` and the lane behaves the same as before.
    */
   sessionId: string;
+  /** Set when a 40-character sessionId is known to be a whole name or a
+   *  digest. Absent, it may be a longer name cut short by an older version. */
+  sessionIdWhole?: true;
   task?: string;
   /** Historical user confirmation only; never proof of current authentication.
    *  `scope` absent = "workspace" (every record written before the field existed). */
@@ -247,19 +251,33 @@ export function canonicalizeOwner(raw: string | undefined | null): CanonicalOwne
   return { canonical: "agent", custom: lower };
 }
 
-/**
- * Normalize and clamp a session id to safe filename characters. Empty or
- * missing input collapses to DEFAULT_SESSION_ID so storage is uniform.
- */
-export function sessionSlug(sessionId: string | undefined | null): string {
-  const raw = (sessionId ?? "").toString().trim();
-  if (!raw) return DEFAULT_SESSION_ID;
-  const slug = raw
+export const SESSION_ID_MAX = 40;
+const SESSION_DIGEST_LENGTH = 8;
+
+function fullSessionSlug(sessionId: string | undefined | null): string {
+  return (sessionId ?? "").toString().trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
-  return slug || DEFAULT_SESSION_ID;
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Normalize a session id to safe filename characters. Empty or missing input
+ * collapses to DEFAULT_SESSION_ID so storage is uniform. A name too long for
+ * SESSION_ID_MAX keeps its start and ends in a digest of the whole name, so
+ * long names that start alike stay distinct.
+ */
+export function sessionSlug(sessionId: string | undefined | null): string {
+  const slug = fullSessionSlug(sessionId);
+  if (slug.length <= SESSION_ID_MAX) return slug || DEFAULT_SESSION_ID;
+  const digest = createHash("sha256").update(slug).digest("hex").slice(0, SESSION_DIGEST_LENGTH);
+  return `${slug.slice(0, SESSION_ID_MAX - SESSION_DIGEST_LENGTH - 1).replace(/-+$/, "")}-${digest}`;
+}
+
+/** The id versions up to 0.4.8 gave a name too long for SESSION_ID_MAX: its first 40 characters. Undefined for shorter names. */
+export function cutSessionSlug(sessionId: string | undefined | null): string | undefined {
+  const slug = fullSessionSlug(sessionId);
+  return slug.length > SESSION_ID_MAX ? slug.slice(0, SESSION_ID_MAX) : undefined;
 }
 
 /**
