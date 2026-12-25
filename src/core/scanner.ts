@@ -191,7 +191,7 @@ export function parseUnixPsOutput(stdout: string): Map<number, { command?: strin
   return byPid;
 }
 
-async function lookupUnixProcesses(pids: Iterable<number>, run: UnixCommandRunner, signal?: AbortSignal): Promise<ProcessLookup> {
+async function lookupUnixProcesses(pids: Iterable<number>, run: CommandRunner, signal?: AbortSignal): Promise<ProcessLookup> {
   const byPid = new Map<number, { command?: string; commandLine?: string }>();
   const wanted = Array.from(new Set(Array.from(pids).filter((pid) => Number.isInteger(pid) && pid > 0)));
   // Keep argv small on hosts with many listeners. Values are numeric PIDs only;
@@ -240,71 +240,70 @@ async function lookupWindowsProcesses(pids: Iterable<number>, signal?: AbortSign
   return { byPid };
 }
 
-async function scanWindowsNative(opts: ScanOptions): Promise<PortObservation[]> {
-  // Get-NetTCPConnection is the modern API; fall back to netstat if missing.
-  let stdout = "";
-  let primaryAvailable = false;
-  try {
-    const res = await runPowerShell("ports", { signal: opts.signal, timeoutMs: 8000, powershell: opts.powershell });
-    if (res.code === 0) {
-      primaryAvailable = true;
-      stdout = res.stdout;
-    }
-  } catch {
-    opts.signal?.throwIfAborted();
-    // fall through to netstat
-  }
+type CommandRunner = (cmd: string, args: string[], opts?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<ExecResult>;
+
+/** Parse the listening rows of `netstat -ano`. Windows translates the state
+ * column, so listeners are recognised by their remote port, which is always 0. */
+export function parseNetstatListeners(stdout: string): PortObservation[] {
   const seen = new Map<string, PortObservation>();
-  if (stdout.trim()) {
-    try {
-      const parsed = JSON.parse(stdout) as unknown;
-      const arr = Array.isArray(parsed) ? parsed : [parsed];
-      for (const item of arr) {
-        if (!item || typeof item !== "object") continue;
-        const o = item as { LocalPort?: number; OwningProcess?: number; LocalAddress?: string };
-        if (typeof o.LocalPort !== "number") continue;
-        const protocol: "tcp" | "tcp6" = o.LocalAddress && o.LocalAddress.includes(":") ? "tcp6" : "tcp";
-        const key = `${o.LocalPort}:${protocol}:${o.OwningProcess ?? 0}`;
-        if (seen.has(key)) continue;
-        const obs: PortObservation = { port: o.LocalPort, pid: o.OwningProcess, protocol, source: "native" };
-        seen.set(key, obs);
-      }
-    } catch {
-      // fall through
-    }
+  for (const line of stdout.split(/\r?\n/)) {
+    const parts = line.trim().split(/\s+/);
+    const local = parts[1] ?? "";
+    if (parts.length < 5 || !parts[2]?.endsWith(":0")) continue;
+    const port = Number(local.split(":").pop());
+    if (!Number.isInteger(port) || port <= 0) continue;
+    const pidValue = Number(parts.at(-1));
+    const pid = Number.isInteger(pidValue) ? pidValue : undefined;
+    const protocol: "tcp" | "tcp6" = local.startsWith("[") ? "tcp6" : "tcp";
+    seen.set(`${port}:${protocol}:${pid ?? 0}`, { port, pid, protocol, source: "native" });
   }
-  let fallbackAvailable = false;
-  if (seen.size === 0) {
+  return [...seen.values()];
+}
+
+async function netstatListeners(run: CommandRunner, signal?: AbortSignal): Promise<PortObservation[]> {
+  const tables = await Promise.all(["TCP", "TCPv6"].map(async (protocol) => {
+    const res = await run("netstat.exe", ["-ano", "-p", protocol], { signal, timeoutMs: 6000 });
+    if (res.code !== 0) throw new Error(`netstat exited with code ${res.code}`);
+    return parseNetstatListeners(res.stdout);
+  }));
+  return tables.flat();
+}
+
+async function powershellListeners(opts: ScanOptions): Promise<PortObservation[]> {
+  const res = await runPowerShell("ports", { signal: opts.signal, timeoutMs: 8000, powershell: opts.powershell });
+  if (res.code !== 0) throw new Error(`Get-NetTCPConnection exited with code ${res.code}`);
+  if (!res.stdout.trim()) return [];
+  const seen = new Map<string, PortObservation>();
+  const parsed = JSON.parse(res.stdout) as unknown;
+  for (const item of Array.isArray(parsed) ? parsed : [parsed]) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as { LocalPort?: number; OwningProcess?: number; LocalAddress?: string };
+    if (typeof o.LocalPort !== "number") continue;
+    const protocol: "tcp" | "tcp6" = o.LocalAddress?.includes(":") ? "tcp6" : "tcp";
+    seen.set(`${o.LocalPort}:${protocol}:${o.OwningProcess ?? 0}`, { port: o.LocalPort, pid: o.OwningProcess, protocol, source: "native" });
+  }
+  return [...seen.values()];
+}
+
+/** Exported with an injectable command runner so it can be tested on any OS. Callers use scanNative. */
+export async function scanWindowsNative(opts: ScanOptions, run: CommandRunner = runCommand): Promise<PortObservation[]> {
+  // netstat answers in about 30 ms where Get-NetTCPConnection takes over a
+  // second. Either can leave live listeners out; port-truth.ts covers that.
+  let observations: PortObservation[] = [];
+  let available = false;
+  for (const source of [() => netstatListeners(run, opts.signal), () => powershellListeners(opts)]) {
     try {
-      const res = await runCommand("netstat.exe", ["-ano", "-p", "TCP"], { signal: opts.signal, timeoutMs: 6000 });
-      fallbackAvailable = res.code === 0;
-      if (!fallbackAvailable) throw new Error(`netstat exited with code ${res.code}`);
-      for (const line of res.stdout.split(/\r?\n/)) {
-        const s = line.trim();
-        if (!s.toUpperCase().includes("LISTENING")) continue;
-        const parts = s.split(/\s+/);
-        if (parts.length < 5) continue;
-        const local = parts[1] ?? "";
-        const pidStr = parts[parts.length - 1] ?? "";
-        const pid = Number(pidStr);
-        const portStr = local.split(":").pop();
-        const port = portStr ? Number(portStr) : NaN;
-        if (!Number.isInteger(port) || port <= 0) continue;
-        const protocol: "tcp" | "tcp6" = local.startsWith("[") ? "tcp6" : "tcp";
-        const key = `${port}:${protocol}:${Number.isInteger(pid) ? pid : 0}`;
-        if (seen.has(key)) continue;
-        const obs: PortObservation = { port, pid: Number.isInteger(pid) ? pid : undefined, protocol, source: "native" };
-        seen.set(key, obs);
-      }
+      observations = await source();
+      available = true;
+      if (observations.length > 0) break;
     } catch {
       opts.signal?.throwIfAborted();
-      // give up — return whatever we have
+      // Try the other source.
     }
   }
-  if (!primaryAvailable && !fallbackAvailable) {
-    throw new Error("PortPilot native scanner unavailable: both Get-NetTCPConnection and netstat failed");
+  if (!available) {
+    throw new Error("PortPilot native scanner unavailable: both netstat and Get-NetTCPConnection failed");
   }
-  const observations = Array.from(seen.values());
   const lookup = await lookupWindowsProcesses(observations.map((o) => o.pid).filter((p): p is number => typeof p === "number"), opts.signal, opts.powershell);
   for (const obs of observations) {
     if (typeof obs.pid !== "number") continue;
@@ -318,12 +317,10 @@ async function scanWindowsNative(opts: ScanOptions): Promise<PortObservation[]> 
   return observations;
 }
 
-type UnixCommandRunner = (cmd: string, args: string[], opts?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<ExecResult>;
-
 /** Add each listener's full command line from ps. lsof and ss report only the
  * process name; the argv is what proves a Chromium --user-data-dir or Firefox
  * -profile belongs to a lane. */
-async function withUnixCommandLines(observations: PortObservation[], run: UnixCommandRunner, signal?: AbortSignal): Promise<PortObservation[]> {
+async function withUnixCommandLines(observations: PortObservation[], run: CommandRunner, signal?: AbortSignal): Promise<PortObservation[]> {
   const lookup = await lookupUnixProcesses(observations.map((observation) => observation.pid).filter((pid): pid is number => typeof pid === "number"), run, signal);
   for (const observation of observations) {
     if (typeof observation.pid !== "number") continue;
@@ -337,7 +334,7 @@ async function withUnixCommandLines(observations: PortObservation[], run: UnixCo
 
 /** Exported with an injectable command runner so the lsof and ss branches can
  * be tested on any OS. Callers use scanNative. */
-export async function scanUnixNative(opts: ScanOptions, run: UnixCommandRunner = runCommand): Promise<PortObservation[]> {
+export async function scanUnixNative(opts: ScanOptions, run: CommandRunner = runCommand): Promise<PortObservation[]> {
   let lsofAvailable = false;
   try {
     const res = await run("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"], { signal: opts.signal, timeoutMs: 6000 });
