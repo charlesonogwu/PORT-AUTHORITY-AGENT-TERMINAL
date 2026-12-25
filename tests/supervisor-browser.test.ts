@@ -331,3 +331,21 @@ test("browser owner reports a browser that never opens its port", async () => {
   await assert.rejects(owner.launch({ laneId: original.id }), /did not become attachable on port 9322/);
   assert.equal(checks, 1, "only the check before launching");
 });
+
+test("browser owner keeps polling a closed port until the deadline, not a fixed number of times", async () => {
+  const original = lane();
+  let polls = 0;
+  const owner = createBrowserOwner({
+    supervisorId: "supervisor-deadline",
+    getLane: async () => original,
+    check: async () => ({ kind: "safe-free", port: 9322 }),
+    launch: async () => ({ binary: "chrome.exe", args: [], pid: 7788, spawned: true, mode: "visible" }),
+    isListening: async () => { polls += 1; return false; },
+    persist: async () => {},
+    close: async () => true,
+    operationTimeoutMs: 1_000,
+    verifyDelayMs: 0,
+  });
+  await assert.rejects(owner.launch({ laneId: original.id }), /deadline exceeded/);
+  assert.ok(polls > 100, `gave up after ${polls} polls`);
+});

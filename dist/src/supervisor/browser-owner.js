@@ -115,11 +115,12 @@ export function createBrowserOwner(deps) {
                     const result = await deps.launch(lane, request);
                     spawnedPid = result.pid;
                     let verified;
-                    const attempts = deps.verifyAttempts ?? 100;
+                    // The deadline above ends the wait: polling a closed port is quick, so a count would give up first.
+                    const attempts = deps.verifyAttempts ?? Number.POSITIVE_INFINITY;
                     for (let attempt = 0; attempt < attempts; attempt += 1) {
                         controller.signal.throwIfAborted();
                         // A check scans every port and process. Hold it until the port is open: earlier it can only
-                        // say "not yet", and a scan that straddles the opening misses who opened it.
+                        // say "not yet", and a scan that straddles the opening can miss who opened it.
                         if (!deps.isListening || !lane.chromeDebugPort || await deps.isListening(lane.chromeDebugPort)) {
                             verified = await deps.check(lane, controller.signal);
                             controller.signal.throwIfAborted();

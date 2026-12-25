@@ -45,8 +45,12 @@ function connectsWithin(host: string, port: number, timeoutMs: number): Promise<
  * about to open: a bind at the wrong moment would take the port from it.
  */
 export async function acceptsConnections(port: number, timeoutMs = 250): Promise<boolean> {
-  const answers = await Promise.all(LOOPBACK_HOSTS.map((host) => connectsWithin(host, port, timeoutMs)));
-  return answers.includes(true);
+  return new Promise((resolve) => {
+    const attempts = LOOPBACK_HOSTS.map(async (host) => {
+      if (await connectsWithin(host, port, timeoutMs)) resolve(true);
+    });
+    void Promise.all(attempts).then(() => resolve(false));
+  });
 }
 
 type BindOutcome = "bound" | "busy" | "not-applicable" | "error";

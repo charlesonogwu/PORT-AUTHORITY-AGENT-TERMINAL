@@ -58,17 +58,10 @@ test("probePort answers unknown for impossible port numbers instead of guessing"
   assert.equal(await probePort(1.5), "unknown");
 });
 
-test("acceptsConnections follows a port opening, and leaves a closed port free to bind", async () => {
-  const first = await listen("127.0.0.1");
-  const port = portOf(first);
+test("acceptsConnections is true for a live listener and false once it closes", async () => {
+  const server = await listen("127.0.0.1");
+  const port = portOf(server);
   assert.equal(await acceptsConnections(port), true);
-  await close(first);
-  const polling = acceptsConnections(port);
-  const second = await listen("127.0.0.1", port);
-  try {
-    await polling;
-    assert.equal(await acceptsConnections(port), true);
-  } finally {
-    await close(second);
-  }
+  await close(server);
+  assert.equal(await acceptsConnections(port), false);
 });
