@@ -1,4 +1,4 @@
-import { laneBrowser, DEFAULT_APP_PORT_RANGE, DEFAULT_CHROME_DEBUG_RANGE, DEFAULT_SESSION_ID, canonicalizeOwner, cwdIdentity, isStale, laneSessionId, newLaneId, normalizeCwd, nowIso, ownerSlug, projectSlug, sessionSlug, validatePortRange, } from "./lane.js";
+import { laneBrowser, DEFAULT_APP_PORT_RANGE, DEFAULT_CHROME_DEBUG_RANGE, DEFAULT_SESSION_ID, canonicalizeOwner, cutSessionSlug, cwdIdentity, isStale, laneSessionId, newLaneId, normalizeCwd, nowIso, ownerSlug, projectSlug, SESSION_ID_MAX, sessionSlug, validatePortRange, } from "./lane.js";
 import { profileDirFor, profilesDir } from "./paths.js";
 import { isPortInUse, scanPorts } from "./scanner.js";
 import { evaluateBrowserAttach, evaluateBrowserAttachLive, normalizeBrowserKind } from "./browsers.js";
@@ -135,12 +135,69 @@ function takenProfileDirs(lanes) {
     }
     return out;
 }
-function sameBrowserProfile(a, b) {
-    if (laneBrowser(a) !== laneBrowser(b))
-        return false;
-    const left = normalizeCwd(a.chromeProfileDir);
-    const right = normalizeCwd(b.chromeProfileDir);
+function samePath(a, b) {
+    const left = normalizeCwd(a);
+    const right = normalizeCwd(b);
     return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+async function isDirectory(path) {
+    return stat(path).then((info) => info.isDirectory(), () => false);
+}
+/** Lanes of one owner and folder, whatever their session or status. */
+function lanesFor(lanes, owner, cwd) {
+    const target = cwdIdentity(cwd);
+    return lanes.filter((l) => cwdIdentity(l.cwd) === target && canonicalizeOwner(l.owner).canonical === owner);
+}
+/**
+ * The session id to use for a requested name. Older versions cut long names
+ * to 40 characters; a lane or profile folder made that way keeps being used
+ * for every name it served before, so nobody loses a signed-in browser.
+ */
+async function sessionIdFor(lanes, req) {
+    const id = sessionSlug(req.name);
+    const inFolder = lanesFor(lanes, req.owner, req.cwd);
+    const openAnywhere = inFolder.filter((l) => l.status !== "released");
+    const open = openAnywhere.filter((l) => !req.browser || laneBrowser(l) === req.browser);
+    // A stored id handed back as it is, such as a cut name that ends in a hyphen.
+    if (req.name && open.some((l) => l.sessionId === req.name))
+        return req.name;
+    const cut = cutSessionSlug(req.name);
+    if (cut === undefined)
+        return id;
+    const isCurrent = (l) => laneSessionId(l) === id;
+    const isCut = (l) => laneSessionId(l) === cut && !l.sessionIdWhole;
+    const inNewLaneBrowser = (l) => laneBrowser(l) === req.newLaneBrowser;
+    if (open.some(isCurrent)) {
+        const preferCut = open.some((l) => isCut(l) && inNewLaneBrowser(l)) && !open.some((l) => isCurrent(l) && inNewLaneBrowser(l));
+        return preferCut ? cut : id;
+    }
+    if (open.some(isCut))
+        return cut;
+    if (open.some((l) => laneSessionId(l) === cut && inNewLaneBrowser(l)))
+        return id;
+    // Nothing open to reconnect to: look for what this name used before in the browser it is about to get.
+    if (inFolder.some((l) => isCurrent(l) && inNewLaneBrowser(l)))
+        return id;
+    const dir = buildProfileDir(req.owner, req.cwd, cut, takenProfileDirs(lanes), undefined, req.newLaneBrowser);
+    if (req.profileDir && !samePath(req.profileDir, dir))
+        return id;
+    const madeForWholeName = lanes.some((l) => l.sessionIdWhole && samePath(l.chromeProfileDir, dir));
+    if (!madeForWholeName && (await isDirectory(dir)))
+        return cut;
+    // Nothing for this browser yet: stay with the session's lane in another browser.
+    return !openAnywhere.some(isCurrent) && openAnywhere.some(isCut) ? cut : id;
+}
+/** Whether a new lane's 40-character id is certainly not an older version's cut name. */
+async function isWholeSessionId(lanes, owner, cwd, sessionId, name, profileDir) {
+    if (sessionId.length !== SESSION_ID_MAX || cutSessionSlug(name) === sessionId)
+        return false;
+    if (lanesFor(lanes, owner, cwd).some((l) => laneSessionId(l) === sessionId && !l.sessionIdWhole))
+        return false;
+    // A folder that is already there may be an older version's, unless a whole name is known to have made it.
+    return !(await isDirectory(profileDir)) || lanes.some((l) => l.sessionIdWhole && samePath(l.chromeProfileDir, profileDir));
+}
+function sameBrowserProfile(a, b) {
+    return laneBrowser(a) === laneBrowser(b) && samePath(a.chromeProfileDir, b.chromeProfileDir);
 }
 function retireProfileDuplicates(lanes, keeper) {
     return lanes.map((lane) => {
@@ -254,17 +311,30 @@ export async function allocateLane(opts) {
     const ownerCanonical = canon.canonical;
     const explicitSession = typeof opts.sessionId === "string" && opts.sessionId.trim().length > 0;
     const sessionRaw = explicitSession ? opts.sessionId : canon.custom;
-    const sessionId = exactTarget ? laneSessionId(exactTarget) : sessionSlug(sessionRaw);
+    const config = await loadConfig();
+    // The config value is user-edited JSON, so validate before trusting it.
+    const cfgDefault = normalizeBrowserKind(config.defaultBrowser);
+    const pickSessionId = async (lanes) => exactTarget
+        ? laneSessionId(exactTarget)
+        : sessionIdFor(lanes, {
+            owner: ownerCanonical,
+            cwd: opts.cwd,
+            name: sessionRaw,
+            ...(opts.browser ? { browser: opts.browser } : {}),
+            newLaneBrowser: opts.browser ?? cfgDefault ?? "chrome",
+            ...(opts.profileDir ? { profileDir: opts.profileDir } : {}),
+        });
     // Correct the snapshot for the debug ports a reconnect might keep. Done
     // before taking the registry lock because naming a port's holder can mean
     // listing processes, which takes a moment.
     const live = resolvePortTruth(opts.portTruth, observationsProvided);
+    const known = live ? await listLanes() : [];
+    const likelySessionId = live ? await pickSessionId(known) : DEFAULT_SESSION_ID;
     const verdictObservations = live
-        ? await confirmObservations((await listLanes())
-            .filter((lane) => lane.id === opts.laneId || laneMatchesKey(lane, ownerCanonical, cwdIdentity(opts.cwd), sessionId))
+        ? await confirmObservations(known
+            .filter((lane) => lane.id === opts.laneId || laneMatchesKey(lane, ownerCanonical, cwdIdentity(opts.cwd), likelySessionId))
             .map((lane) => lane.chromeDebugPort), observations, live)
         : observations;
-    const config = await loadConfig();
     let alreadyExisted = false;
     let result;
     let warning;
@@ -283,6 +353,10 @@ export async function allocateLane(opts) {
             }
             return lane;
         });
+        const sessionId = await pickSessionId(lanes);
+        // Exactly this id: a resolved id must not be read as a name again. A cut id never means a lane made for a whole name.
+        const viaCut = cutSessionSlug(sessionRaw) === sessionId;
+        const ofSession = lanes.filter((lane) => laneMatchesKey(lane, ownerCanonical, cwdIdentity(opts.cwd), sessionId) && !(viaCut && lane.sessionIdWhole));
         // Browser resolution, in priority order:
         //   1. explicit opts.browser — the agent (or the user's instruction to
         //      it) said which browser; always wins.
@@ -290,8 +364,6 @@ export async function allocateLane(opts) {
         //      caller keeps its lane's browser, whatever the default says.
         //   3. config.defaultBrowser — the dashboard's "Default browser" picker.
         //   4. "chrome".
-        // The config value is user-edited JSON, so validate before trusting it.
-        const cfgDefault = normalizeBrowserKind(config.defaultBrowser);
         let browser;
         let existing;
         if (opts.laneId) {
@@ -302,7 +374,7 @@ export async function allocateLane(opts) {
         }
         else if (opts.browser) {
             browser = opts.browser;
-            existing = resolveLaneSelectorFrom(lanes, {
+            existing = resolveLaneSelectorFrom(ofSession, {
                 owner: ownerCanonical,
                 cwd: opts.cwd,
                 sessionId,
@@ -313,7 +385,7 @@ export async function allocateLane(opts) {
             // Prefer the configured default when several lanes exist for this key;
             // with no default configured, prefer chrome (the historical behaviour)
             // so pre-existing chrome lanes keep winning ambiguous reconnects.
-            existing = findExistingLaneAnyBrowser(lanes, ownerCanonical, opts.cwd, sessionId, cfgDefault ?? "chrome");
+            existing = findExistingLaneAnyBrowser(ofSession, ownerCanonical, opts.cwd, sessionId, cfgDefault ?? "chrome");
             browser = existing ? laneBrowser(existing) : (cfgDefault ?? "chrome");
         }
         if (existing) {
@@ -400,6 +472,7 @@ export async function allocateLane(opts) {
             project: projectSlug(opts.cwd),
             cwd: normalizeCwd(opts.cwd),
             sessionId,
+            ...((await isWholeSessionId(lanes, ownerCanonical, opts.cwd, sessionId, sessionRaw, profileDir)) ? { sessionIdWhole: true } : {}),
             task: opts.task,
             appPort,
             chromeDebugPort,

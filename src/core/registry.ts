@@ -7,10 +7,13 @@ import {
   isStale,
   laneSessionId,
   canonicalizeOwner,
+  cutSessionSlug,
   cwdIdentity,
   normalizeCwd,
   nowIso,
   laneBrowser,
+  SESSION_ID_MAX,
+  sessionSlug,
 } from "./lane.js";
 import { lockPath, registryPath } from "./paths.js";
 import { atomicWriteJson, withLock } from "./lockfile.js";
@@ -45,8 +48,8 @@ export interface LaneFilter {
   cwd?: string;
   /**
    * Optional session id filter. If omitted, lanes from any session match.
-   * If supplied (including the literal "default"), only lanes with that
-   * exact session id match.
+   * If supplied (including the literal "default"), only lanes of that
+   * session match; the name may be given as typed or as stored.
    */
   sessionId?: string;
   status?: LaneStatus | LaneStatus[];
@@ -59,6 +62,21 @@ export function normalizeProfilePurpose(value: string): string {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
 }
 
+/**
+ * The lanes belonging to a session name: those stored under exactly that id,
+ * else those under the id the name gets today or the id an older version cut
+ * it down to.
+ */
+function lanesOfSession(lanes: Lane[], name: string): Lane[] {
+  const stored = lanes.filter((lane) => laneSessionId(lane) === name);
+  if (stored.length > 0) return stored;
+  // A stored id cut right after a word: without its hyphen it would name another session.
+  if (name.length === SESSION_ID_MAX && /^[a-z0-9]+(-[a-z0-9]+)*-$/.test(name)) return [];
+  const id = sessionSlug(name);
+  const cut = cutSessionSlug(name);
+  return lanes.filter((lane) => laneSessionId(lane) === id || (laneSessionId(lane) === cut && !lane.sessionIdWhole));
+}
+
 export function filterLanes(lanes: Lane[], filter: LaneFilter): Lane[] {
   const wantStatuses = Array.isArray(filter.status)
     ? filter.status
@@ -66,12 +84,10 @@ export function filterLanes(lanes: Lane[], filter: LaneFilter): Lane[] {
     ? [filter.status]
     : null;
   const cwd = filter.cwd ? cwdIdentity(filter.cwd) : null;
-  const wantSession = typeof filter.sessionId === "string" ? filter.sessionId : null;
   const owner = filter.owner ? canonicalizeOwner(filter.owner).canonical : null;
-  return lanes.filter((lane) => {
+  const candidates = lanes.filter((lane) => {
     if (owner && canonicalizeOwner(lane.owner).canonical !== owner) return false;
     if (cwd && cwdIdentity(lane.cwd) !== cwd) return false;
-    if (wantSession !== null && laneSessionId(lane) !== wantSession) return false;
     if (filter.browser && laneBrowser(lane) !== filter.browser) return false;
     if (filter.purpose) {
       const purpose = normalizeProfilePurpose(filter.purpose);
@@ -81,6 +97,8 @@ export function filterLanes(lanes: Lane[], filter: LaneFilter): Lane[] {
     if (!filter.includeReleased && !wantStatuses && lane.status === "released") return false;
     return true;
   });
+  // Last, so a lane the filter leaves out never hides one it keeps.
+  return typeof filter.sessionId === "string" ? lanesOfSession(candidates, filter.sessionId) : candidates;
 }
 
 export async function rememberLaneProfile(

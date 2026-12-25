@@ -4,6 +4,7 @@
  * A "lane" is one agent's reserved working slot: an app port, a Chrome debug port,
  * a Chrome profile directory, and metadata identifying who owns it.
  */
+import { createHash } from "node:crypto";
 import { posix, win32 } from "node:path";
 /** Read a lane's browser defensively: lanes written before the field existed
  *  (or by older versions) are Chrome lanes. */
@@ -140,20 +141,31 @@ export function canonicalizeOwner(raw) {
         return { canonical: "agent" };
     return { canonical: "agent", custom: lower };
 }
-/**
- * Normalize and clamp a session id to safe filename characters. Empty or
- * missing input collapses to DEFAULT_SESSION_ID so storage is uniform.
- */
-export function sessionSlug(sessionId) {
-    const raw = (sessionId ?? "").toString().trim();
-    if (!raw)
-        return DEFAULT_SESSION_ID;
-    const slug = raw
+export const SESSION_ID_MAX = 40;
+const SESSION_DIGEST_LENGTH = 8;
+function fullSessionSlug(sessionId) {
+    return (sessionId ?? "").toString().trim()
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 40);
-    return slug || DEFAULT_SESSION_ID;
+        .replace(/^-+|-+$/g, "");
+}
+/**
+ * Normalize a session id to safe filename characters. Empty or missing input
+ * collapses to DEFAULT_SESSION_ID so storage is uniform. A name too long for
+ * SESSION_ID_MAX keeps its start and ends in a digest of the whole name, so
+ * long names that start alike stay distinct.
+ */
+export function sessionSlug(sessionId) {
+    const slug = fullSessionSlug(sessionId);
+    if (slug.length <= SESSION_ID_MAX)
+        return slug || DEFAULT_SESSION_ID;
+    const digest = createHash("sha256").update(slug).digest("hex").slice(0, SESSION_DIGEST_LENGTH);
+    return `${slug.slice(0, SESSION_ID_MAX - SESSION_DIGEST_LENGTH - 1).replace(/-+$/, "")}-${digest}`;
+}
+/** The id versions up to 0.4.8 gave a name too long for SESSION_ID_MAX: its first 40 characters. Undefined for shorter names. */
+export function cutSessionSlug(sessionId) {
+    const slug = fullSessionSlug(sessionId);
+    return slug.length > SESSION_ID_MAX ? slug.slice(0, SESSION_ID_MAX) : undefined;
 }
 /**
  * Read sessionId off a lane defensively — older lanes from before the

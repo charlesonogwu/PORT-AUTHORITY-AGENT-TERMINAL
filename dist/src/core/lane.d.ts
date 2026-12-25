@@ -39,6 +39,9 @@ export interface Lane {
      * `DEFAULT_SESSION_ID` and the lane behaves the same as before.
      */
     sessionId: string;
+    /** Set when a 40-character sessionId is known to be a whole name or a
+     *  digest. Absent, it may be a longer name cut short by an older version. */
+    sessionIdWhole?: true;
     task?: string;
     /** Historical user confirmation only; never proof of current authentication.
      *  `scope` absent = "workspace" (every record written before the field existed). */
@@ -125,11 +128,16 @@ export interface CanonicalOwner {
     custom?: string;
 }
 export declare function canonicalizeOwner(raw: string | undefined | null): CanonicalOwner;
+export declare const SESSION_ID_MAX = 40;
 /**
- * Normalize and clamp a session id to safe filename characters. Empty or
- * missing input collapses to DEFAULT_SESSION_ID so storage is uniform.
+ * Normalize a session id to safe filename characters. Empty or missing input
+ * collapses to DEFAULT_SESSION_ID so storage is uniform. A name too long for
+ * SESSION_ID_MAX keeps its start and ends in a digest of the whole name, so
+ * long names that start alike stay distinct.
  */
 export declare function sessionSlug(sessionId: string | undefined | null): string;
+/** The id versions up to 0.4.8 gave a name too long for SESSION_ID_MAX: its first 40 characters. Undefined for shorter names. */
+export declare function cutSessionSlug(sessionId: string | undefined | null): string | undefined;
 /**
  * Read sessionId off a lane defensively — older lanes from before the
  * field existed will not have it set, and we treat them as the default

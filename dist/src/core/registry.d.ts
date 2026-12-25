@@ -6,8 +6,8 @@ export interface LaneFilter {
     cwd?: string;
     /**
      * Optional session id filter. If omitted, lanes from any session match.
-     * If supplied (including the literal "default"), only lanes with that
-     * exact session id match.
+     * If supplied (including the literal "default"), only lanes of that
+     * session match; the name may be given as typed or as stored.
      */
     sessionId?: string;
     status?: LaneStatus | LaneStatus[];
