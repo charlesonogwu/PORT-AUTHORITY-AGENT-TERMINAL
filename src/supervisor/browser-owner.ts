@@ -15,6 +15,8 @@ export interface BrowserOwnerDependencies {
   getLane(id: string): Promise<Lane | undefined>;
   check(lane: Lane, signal?: AbortSignal): Promise<ChromeAttachVerdict>;
   launch(lane: Lane, request: SupervisorLaunchRequest): Promise<LaunchResult>;
+  /** Cheap test for "the launched browser has opened its debug port". Without it, every retry runs a full check. */
+  isListening?(port: number): Promise<boolean>;
   persist(lane: Lane): Promise<void>;
   close(lane: Lane): Promise<boolean>;
   verifyAttempts?: number;
@@ -151,10 +153,14 @@ export function createBrowserOwner(deps: BrowserOwnerDependencies): SupervisorHa
           const attempts = deps.verifyAttempts ?? 100;
           for (let attempt = 0; attempt < attempts; attempt += 1) {
             controller.signal.throwIfAborted();
-            verified = await deps.check(lane, controller.signal);
-            controller.signal.throwIfAborted();
-            if (verified.kind === "safe-attach") break;
-            if (verified.kind !== "safe-free") throw new Error(`launched browser failed identity verification: ${verified.kind}`);
+            // A check scans every port and process. Hold it until the port is open: earlier it can only
+            // say "not yet", and a scan that straddles the opening misses who opened it.
+            if (!deps.isListening || !lane.chromeDebugPort || await deps.isListening(lane.chromeDebugPort)) {
+              verified = await deps.check(lane, controller.signal);
+              controller.signal.throwIfAborted();
+              if (verified.kind === "safe-attach") break;
+              if (verified.kind !== "safe-free") throw new Error(`launched browser failed identity verification: ${verified.kind}`);
+            }
             if (attempt + 1 < attempts) await waitForRetry(deps.verifyDelayMs ?? 100);
           }
           if (!verified || verified.kind !== "safe-attach") {

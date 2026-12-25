@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:net";
 import test from "node:test";
-import { probePort } from "../src/core/port-probe.js";
+import { acceptsConnections, probePort } from "../src/core/port-probe.js";
 
 function listen(host: string, port = 0): Promise<Server> {
   return new Promise((resolve, reject) => {
@@ -56,4 +56,19 @@ test("probePort answers unknown for impossible port numbers instead of guessing"
   assert.equal(await probePort(0), "unknown");
   assert.equal(await probePort(70_000), "unknown");
   assert.equal(await probePort(1.5), "unknown");
+});
+
+test("acceptsConnections follows a port opening, and leaves a closed port free to bind", async () => {
+  const first = await listen("127.0.0.1");
+  const port = portOf(first);
+  assert.equal(await acceptsConnections(port), true);
+  await close(first);
+  const polling = acceptsConnections(port);
+  const second = await listen("127.0.0.1", port);
+  try {
+    await polling;
+    assert.equal(await acceptsConnections(port), true);
+  } finally {
+    await close(second);
+  }
 });

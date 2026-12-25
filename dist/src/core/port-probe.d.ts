@@ -11,6 +11,12 @@
 export type PortProbeResult = "busy" | "free" | "unknown";
 export type PortProbe = (port: number) => Promise<PortProbeResult>;
 /**
+ * True once something accepts connections on a loopback port. Unlike
+ * probePort it never binds, so it is safe to poll a port that a browser is
+ * about to open: a bind at the wrong moment would take the port from it.
+ */
+export declare function acceptsConnections(port: number, timeoutMs?: number): Promise<boolean>;
+/**
  * Ask the kernel directly whether a local TCP port is taken.
  *
  * PortPilot's listener table (Get-NetTCPConnection / netstat / lsof / ss) is

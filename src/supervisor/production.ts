@@ -6,6 +6,7 @@ import type { Lane } from "../core/lane.js";
 import { laneBrowser } from "../core/lane.js";
 import { portpilotHome } from "../core/paths.js";
 import { listLanes, updateRegistry } from "../core/registry.js";
+import { acceptsConnections } from "../core/port-probe.js";
 import { confirmObservations } from "../core/port-truth.js";
 import { scanNative } from "../core/scanner.js";
 import { createBrowserOwner } from "./browser-owner.js";
@@ -49,6 +50,7 @@ export async function startProductionSupervisor(home = portpilotHome()): Promise
         ...(request.initialUrl ? { initialUrl: request.initialUrl } : {}),
       });
     },
+    isListening: acceptsConnections,
     persist: persistBrowserIdentity,
     close: closeBrowserForLane,
   });

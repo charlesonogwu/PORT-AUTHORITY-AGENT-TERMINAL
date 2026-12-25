@@ -289,3 +289,45 @@ test("a deadline expiring during registry persistence prevents the browser spawn
   assert.equal(launches, 0);
   assert.equal(writes, 1, "an expired pre-spawn operation must not wait on a second cleanup write");
 });
+
+test("browser owner runs no full check while the launched browser's port is still closed", async () => {
+  const original = lane();
+  let polls = 0;
+  let checksAfterLaunch = 0;
+  let launched = false;
+  const owner = createBrowserOwner({
+    supervisorId: "supervisor-wait",
+    getLane: async () => original,
+    check: async () => {
+      if (!launched) return { kind: "safe-free", port: 9322 };
+      checksAfterLaunch += 1;
+      assert.equal(polls, 5, "the check waits for the port to open");
+      return { kind: "safe-attach", port: 9322, observation: { port: 9322, pid: 7788, command: "chrome.exe", commandLine: `chrome.exe --user-data-dir=${original.chromeProfileDir}`, source: "native" } };
+    },
+    launch: async () => { launched = true; return { binary: "chrome.exe", args: [], pid: 7788, spawned: true, mode: "visible" }; },
+    isListening: async (port) => { assert.equal(port, 9322); polls += 1; return polls === 5; },
+    persist: async () => {},
+    close: async () => true,
+    verifyDelayMs: 0,
+  });
+  assert.equal((await owner.launch({ laneId: original.id })).pid, 7788);
+  assert.equal(checksAfterLaunch, 1);
+});
+
+test("browser owner reports a browser that never opens its port", async () => {
+  const original = lane();
+  let checks = 0;
+  const owner = createBrowserOwner({
+    supervisorId: "supervisor-never",
+    getLane: async () => original,
+    check: async () => { checks += 1; return { kind: "safe-free", port: 9322 }; },
+    launch: async () => ({ binary: "chrome.exe", args: [], pid: 7788, spawned: true, mode: "visible" }),
+    isListening: async () => false,
+    persist: async () => {},
+    close: async () => true,
+    verifyAttempts: 3,
+    verifyDelayMs: 0,
+  });
+  await assert.rejects(owner.launch({ laneId: original.id }), /did not become attachable on port 9322/);
+  assert.equal(checks, 1, "only the check before launching");
+});

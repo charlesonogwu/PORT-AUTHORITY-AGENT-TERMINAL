@@ -19,6 +19,15 @@ function connectsWithin(host, port, timeoutMs) {
         socket.once("error", () => finish(false));
     });
 }
+/**
+ * True once something accepts connections on a loopback port. Unlike
+ * probePort it never binds, so it is safe to poll a port that a browser is
+ * about to open: a bind at the wrong moment would take the port from it.
+ */
+export async function acceptsConnections(port, timeoutMs = 250) {
+    const answers = await Promise.all(LOOPBACK_HOSTS.map((host) => connectsWithin(host, port, timeoutMs)));
+    return answers.includes(true);
+}
 /** On macOS/Linux an unprivileged bind below 1024 fails with EACCES even when the port is free. */
 function isPrivilegedPortRefusal(code, port) {
     return code === "EACCES" && process.platform !== "win32" && port < 1024;
