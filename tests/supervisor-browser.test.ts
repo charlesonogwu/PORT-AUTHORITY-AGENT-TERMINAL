@@ -343,8 +343,9 @@ test("browser owner keeps polling a closed port until the deadline, not a fixed 
     isListening: async () => { polls += 1; return false; },
     persist: async () => {},
     close: async () => true,
-    operationTimeoutMs: 1_000,
-    verifyDelayMs: 0,
+    operationTimeoutMs: 200,
+    // Not a timer: Windows timers tick every 15 ms or so, too slow to pass the old limit of 100.
+    sleep: () => new Promise((resolve) => setImmediate(resolve)),
   });
   await assert.rejects(owner.launch({ laneId: original.id }), /deadline exceeded/);
   assert.ok(polls > 100, `gave up after ${polls} polls`);
