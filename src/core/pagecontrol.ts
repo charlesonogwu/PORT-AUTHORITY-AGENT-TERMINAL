@@ -7,6 +7,7 @@ import { isSafeInitialUrl } from "./chrome.js";
 import { BidiClient } from "./bidi.js";
 import { CdpClient, CdpError, createCdpTab, listCdpPages } from "./cdp.js";
 import { clickExpr, evalWrapperExpr, fillExpr, metaExpr, textExpr } from "./pagejs.js";
+import { createVerifiedBrowsers } from "./verified-browser.js";
 
 /**
  * The uniform page-control façade: ONE interface for driving a lane's
@@ -296,24 +297,32 @@ class CdpPageController implements PageController {
   }
 }
 
+const fullCheck = async (lane: Lane) => (await checkLane(lane)).verdict;
+const verifiedBrowsers = createVerifiedBrowsers({ check: fullCheck });
+
+export interface OpenPageOptions {
+  /** Check the port's owner from scratch even if this browser was verified before. Used before typing a password. */
+  recheck?: boolean;
+}
+
 /**
  * Open a controller for a lane's browser. Enforces the safety contract:
  * the port must hold OUR browser with OUR profile (verdict safe-attach).
  */
-export async function openPageController(lane: Lane): Promise<PageController> {
+export async function openPageController(lane: Lane, options: OpenPageOptions = {}): Promise<PageController> {
   const port = lane.chromeDebugPort;
   if (typeof port !== "number" || port <= 0) {
     throw new PageControlError(`lane ${lane.id} has no debug port — reserve it with a browser port first`);
   }
-  const check = await checkLane(lane);
-  if (check.verdict.kind === "safe-free") {
+  const kind = options.recheck ? (await fullCheck(lane)).kind : await verifiedBrowsers.verdictKind(lane);
+  if (kind === "safe-free") {
     throw new PageControlError(
       `lane ${lane.id} has no browser running on port ${port}. Launch it first (open / launch_browser_lane).`,
     );
   }
-  if (check.verdict.kind !== "safe-attach") {
+  if (kind !== "safe-attach") {
     throw new PageControlError(
-      `refusing to control port ${port}: ${check.verdict.kind} — the process there is not this lane's browser/profile.`,
+      `refusing to control port ${port}: ${kind} — the process there is not this lane's browser/profile.`,
     );
   }
   const browser = laneBrowser(lane);

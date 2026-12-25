@@ -662,7 +662,7 @@ export function buildMcpServer() {
         let page;
         try {
             return await vaultCall(async () => {
-                page = await openPageController(selected.lane);
+                page = await openPageController(selected.lane, { recheck: true });
                 return {
                     ...(await signInFromVault(page, {
                         item: args.item,
