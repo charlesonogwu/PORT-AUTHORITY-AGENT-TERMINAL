@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] — 2026-12-28
+
+The same PortPilot as 0.5.0, which never reached npm: one test failed on Linux, where
+releases are published. That test is fixed, and pull requests now run the tests on Linux too.
+
 ## [0.5.0] — 2026-12-28
 
 ### Fixed

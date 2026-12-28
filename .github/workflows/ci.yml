@@ -5,7 +5,7 @@
 # hook. CI runs on both runners to keep both paths honest.
 #
 # Triggers:
-#   • Every PR into main and every push to main: tests on Windows only (Node 22 and 24)
+#   • Every PR into main and every push to main: tests on Windows (Node 22 and 24) and Linux (Node 24)
 #   • A published release, or a manual run from the Actions tab: the full set,
 #     Windows + macOS tests and both Tauri dashboard builds
 # macOS minutes count 10x and Windows 2x against the free Actions allowance, and the
@@ -42,6 +42,10 @@ jobs:
         # an Apple-silicon compatibility claim.
         os: ${{ fromJSON((github.event_name == 'release' || github.event_name == 'workflow_dispatch') && '["windows-latest","macos-latest"]' || '["windows-latest"]') }}
         node: ["22.x", "24.x"]
+        # publish.yml runs the tests on Linux with Node 24, so a pull request has to as well.
+        include:
+          - os: ubuntu-latest
+            node: "24.x"
 
     steps:
       - name: Checkout
@@ -70,6 +74,24 @@ jobs:
 
       - name: Build server (tsc only)
         run: npm run build:server
+
+      # The browsers on a fresh runner have never been opened, so macOS holds them behind
+      # the "downloaded from the Internet" question, which nobody there can answer.
+      - name: Let the browsers start without asking
+        if: runner.os == 'macOS'
+        run: |
+          for app in "Google Chrome" Firefox; do
+            if [ -d "/Applications/$app.app" ]; then sudo xattr -dr com.apple.quarantine "/Applications/$app.app"; fi
+          done
+
+      # A fresh runner has no app in use, and macOS then gives the front to whatever starts.
+      # The test about not taking the front needs someone's app to be there.
+      - name: Put an app in front, as on a Mac in use
+        if: runner.os == 'macOS'
+        run: |
+          open -a TextEdit README.md
+          sleep 5
+          lsappinfo info -only name "$(lsappinfo front)"
 
       - name: Unit + integration tests
         run: node --test --test-reporter=spec dist/tests/*.test.js

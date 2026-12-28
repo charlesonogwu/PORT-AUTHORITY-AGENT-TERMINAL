@@ -78,12 +78,14 @@ function save(): void {
   writeFileSync(statePath, JSON.stringify(state));
   writeFileSync(accountPath, JSON.stringify(account));
 }
+// Written synchronously: pipes are asynchronous on Linux and macOS, so exiting right after
+// process.stdout.write cuts off long output. The real CLI flushes before it exits.
 function out(value: unknown): never {
-  process.stdout.write(typeof value === "string" ? value : JSON.stringify(value));
+  writeFileSync(1, typeof value === "string" ? value : JSON.stringify(value));
   process.exit(0);
 }
 function fail(message: string): never {
-  process.stderr.write(message);
+  writeFileSync(2, message);
   process.exit(1);
 }
 function unlocked(): boolean {
