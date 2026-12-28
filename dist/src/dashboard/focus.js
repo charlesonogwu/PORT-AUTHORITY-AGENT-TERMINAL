@@ -58,6 +58,7 @@ import { spawn } from "node:child_process";
 import process from "node:process";
 import { scanPorts } from "../core/scanner.js";
 import { isChromeProcess } from "../core/chrome.js";
+import { systemProgram } from "../core/system-program.js";
 /**
  * The PowerShell script we run. ASCII-only, no em-dashes, no smart
  * quotes — Windows PowerShell 5.1 reads the inline -Command string as
@@ -131,7 +132,7 @@ function runPowerShell(script, timeoutMs) {
     return new Promise((resolve) => {
         let stdout = "";
         let stderr = "";
-        const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+        const child = spawn(systemProgram("powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", script], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
         const timer = setTimeout(() => { try {
             child.kill();
         }

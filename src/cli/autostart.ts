@@ -23,6 +23,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stagedBinaryPath } from "../dashboard/launch.js";
 import { installShortcut } from "./shortcut.js";
+import { systemProgram } from "../core/system-program.js";
 
 export const AUTOSTART_FILENAME = "Port Authority Agent Terminal.lnk";
 
@@ -39,7 +40,7 @@ function psSingle(s: string): string {
 function runPowerShell(script: string): Promise<{ ok: boolean; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn(
-      "powershell.exe",
+      systemProgram("powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-Command", script],
       { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
     );
@@ -55,7 +56,7 @@ async function resolveStartupFolder(): Promise<string> {
   if (process.platform !== "win32") return "";
   return new Promise((resolve) => {
     const child = spawn(
-      "powershell.exe",
+      systemProgram("powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('Startup')"],
       { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
     );

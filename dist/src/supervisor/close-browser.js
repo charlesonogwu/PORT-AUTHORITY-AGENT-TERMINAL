@@ -2,9 +2,10 @@ import { spawnSync } from "node:child_process";
 import { evaluateBrowserAttach } from "../core/browsers.js";
 import { confirmObservations } from "../core/port-truth.js";
 import { scanNative } from "../core/scanner.js";
+import { systemProgram } from "../core/system-program.js";
 async function terminateTree(pid) {
     if (process.platform === "win32") {
-        const result = spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
+        const result = spawnSync(systemProgram("taskkill.exe"), ["/PID", String(pid), "/T", "/F"], {
             stdio: ["ignore", "pipe", "pipe"],
             windowsHide: true,
         });

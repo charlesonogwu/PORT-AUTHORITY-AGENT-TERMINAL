@@ -41,7 +41,8 @@ test("supervised process survives controller termination and reconnects", { skip
 
     controller.kill();
     await waitFor(async () => {
-      if (controller.exitCode === null) throw new Error("controller still running");
+      // A killed process has a signal code and no exit code.
+      if (controller.exitCode === null && controller.signalCode === null) throw new Error("controller still running");
       return true;
     });
 

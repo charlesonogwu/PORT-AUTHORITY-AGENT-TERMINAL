@@ -21,7 +21,11 @@ import { formatLanesTable, formatReserveBlock } from "./format.js";
 import { HELP } from "./help.js";
 import { launchPersistentBrowser } from "../supervisor/routing.js";
 import { rememberSavedLogin, findSavedLogins, type SavedLoginScope } from "../core/saved-logins.js";
+import { SKIP_CURRENT_FOLDER } from "../core/system-program.js";
 import { cmdVault } from "./vault-cmd.js";
+
+// Also covers what the programs started from here start themselves.
+if (process.platform === "win32") Object.assign(process.env, SKIP_CURRENT_FOLDER);
 
 interface CliContext {
   args: ParsedArgs;

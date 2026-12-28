@@ -22,13 +22,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stagedBinaryPath } from "../dashboard/launch.js";
 import { installShortcut } from "./shortcut.js";
+import { systemProgram } from "../core/system-program.js";
 export const AUTOSTART_FILENAME = "Port Authority Agent Terminal.lnk";
 function psSingle(s) {
     return `'${s.replace(/'/g, "''")}'`;
 }
 function runPowerShell(script) {
     return new Promise((resolve) => {
-        const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+        const child = spawn(systemProgram("powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", script], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
         let stderr = "";
         child.stderr.on("data", (b) => { stderr += b.toString("utf8"); });
         child.on("error", () => resolve({ ok: false, stderr: "spawn failed" }));
@@ -40,7 +41,7 @@ async function resolveStartupFolder() {
     if (process.platform !== "win32")
         return "";
     return new Promise((resolve) => {
-        const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('Startup')"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+        const child = spawn(systemProgram("powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('Startup')"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
         let out = "";
         child.stdout.on("data", (b) => { out += b.toString("utf8"); });
         child.on("error", () => resolve(""));

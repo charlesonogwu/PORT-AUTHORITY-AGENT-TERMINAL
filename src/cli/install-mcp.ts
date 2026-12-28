@@ -24,6 +24,7 @@ import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SKIP_CURRENT_FOLDER } from "../core/system-program.js";
 
 export type McpClient = "claude" | "claude-code" | "codex";
 
@@ -378,6 +379,8 @@ const defaultClaudeRunner: ClaudeCliRunner = (claudeBin, args) =>
       stdio: ["ignore", "pipe", "pipe"],
       shell: true,
       windowsHide: true,
+      // cmd.exe would otherwise run a "claude" from the current folder first.
+      env: { ...process.env, ...SKIP_CURRENT_FOLDER },
     });
     let stdout = "";
     let stderr = "";

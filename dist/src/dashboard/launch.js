@@ -27,6 +27,7 @@ import { access } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { portpilotHome } from "../core/paths.js";
+import { SKIP_CURRENT_FOLDER } from "../core/system-program.js";
 /** Filename of the platform-specific Tauri binary inside <pkg>/bin/. */
 export function bundledBinaryName() {
     if (process.platform === "win32")
@@ -106,6 +107,9 @@ export async function launchDashboard() {
             detached: true,
             stdio: "ignore",
             windowsHide: false,
+            // Not the project folder: the dashboard starts programs of its own by name.
+            cwd: dirname(binary),
+            env: { ...process.env, ...SKIP_CURRENT_FOLDER },
         });
         child.unref();
         return { ok: true, binary, pid: child.pid };

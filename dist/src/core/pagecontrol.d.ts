@@ -72,6 +72,8 @@ export interface PageController {
  * index/substring are the stable ways to address a Firefox tab.
  */
 export declare function pickTab(tabs: PageTab[], ref: string | undefined): PageTab;
+/** Save a screenshot where the agent asked, but never over anything that isn't a PNG already. */
+export declare function saveShot(path: string, png: Buffer): Promise<void>;
 /**
  * Open a controller for a lane's browser. Enforces the safety contract:
  * the port must hold OUR browser with OUR profile (verdict safe-attach).

@@ -122,7 +122,8 @@ export interface LoginFillInput {
  *     page's own scripts can't patch the built-ins it uses or read its source;
  *   - it re-checks the page's site at the moment of typing, mirroring
  *     vault-match.ts, so a redirect after the caller's check gets nothing;
- *   - the password only ever goes into an <input type="password">;
+ *   - the password only ever goes into a visible <input type="password">, and
+ *     the username into a visible text field, also when a selector is given;
  *   - the result says which fields were filled and never echoes a value.
  * Fills whatever is on the page, so two-step logins (email, then password)
  * take one call per step.
@@ -158,7 +159,9 @@ export function loginFillExpr(input: LoginFillInput): string {
       if (passSel !== null) {
         pw = document.querySelector(passSel);
         if (!pw) return { ok: false, code: "selector_not_found", field: "password" };
-        if (typeOf(pw) !== "password") return { ok: false, code: "not_a_password_field" };
+        if (pw.tagName !== "INPUT" || typeOf(pw) !== "password") return { ok: false, code: "not_a_password_field" };
+        pw.focus(); // some forms are read-only until focused
+        if (!usable(pw)) return { ok: false, code: "field_not_usable", field: "password" };
       } else {
         pw = inputs.find((el) => typeOf(el) === "password") || null;
       }
@@ -169,6 +172,8 @@ export function loginFillExpr(input: LoginFillInput): string {
       if (userSel !== null) {
         user = document.querySelector(userSel);
         if (!user) return { ok: false, code: "selector_not_found", field: "username" };
+        if (user.tagName === "INPUT") user.focus();
+        if (user.tagName !== "INPUT" || typeOf(user) === "password" || !usable(user)) return { ok: false, code: "field_not_usable", field: "username" };
       } else if (pw) {
         // Only look inside the password's own form, so a header search box is never the username.
         const scope = pw.form ? textish.filter((el) => el.form === pw.form) : [];
@@ -193,16 +198,22 @@ export function loginFillExpr(input: LoginFillInput): string {
       }
       const set = (el, v) => {
         el.focus();
+        // The page's own focus handler may have turned it into a readable field.
+        if (el === pw && typeOf(el) !== "password") return false;
         const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
         if (d && d.set) d.set.call(el, v); else el.value = v;
         el.dispatchEvent(new Event("input", { bubbles: true }));
         el.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
       };
       const username = ${lit(input.username)};
       const password = ${lit(input.password)};
       const filled = [];
       if (user && username) { set(user, username); filled.push("username"); }
-      if (pw && password) { set(pw, password); filled.push("password"); }
+      if (pw && password) {
+        if (!set(pw, password)) return { ok: false, code: "not_a_password_field" };
+        filled.push("password");
+      }
       if (filled.length === 0) return { ok: false, code: "no_login_fields" };
       return { ok: true, filled };
     })())`,
