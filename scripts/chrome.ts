@@ -36,6 +36,7 @@ import process from "node:process";
 import { allocateLane, checkLane } from "../src/core/allocator.js";
 import { findLane, touchLane, setLaneStatus, updateRegistry } from "../src/core/registry.js";
 import { evaluateChromeAttach, launchChromeForLane } from "../src/core/chrome.js";
+import { openQuietWindow } from "../src/core/mac-app.js";
 import { scanPorts } from "../src/core/scanner.js";
 import { Lane, nowIso } from "../src/core/lane.js";
 
@@ -187,6 +188,7 @@ async function main(): Promise<void> {
       const extraArgs: string[] = flagBool(args, "headless") ? ["--headless=new"] : [];
       const launch = await launchChromeForLane(lane, { binaryPath: flag(args, "bin"), extraArgs, dryRun: false });
       const version = await waitForCdp(lane.chromeDebugPort!, timeoutMs);
+      if (launch.windowUrl) await openQuietWindow(lane.chromeDebugPort!, launch.windowUrl);
       await updateRegistry((lanes) => lanes.map((l) => (l.id === lane.id ? { ...l, status: "active", lastSeen: nowIso(), pid: launch.pid ?? l.pid } : l)));
       if (!json) process.stdout.write(`launched: ${version.Browser} (pid=${launch.pid ?? "?"}) on :${lane.chromeDebugPort}\nProfile: ${lane.chromeProfileDir}\n`);
       emit({ ok: true, action: "launched", lane, pid: launch.pid, version });

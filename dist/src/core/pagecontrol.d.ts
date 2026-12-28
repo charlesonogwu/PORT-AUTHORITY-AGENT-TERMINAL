@@ -74,5 +74,7 @@ export declare function pickTab(tabs: PageTab[], ref: string | undefined): PageT
  * the port must hold OUR browser with OUR profile (verdict safe-attach).
  */
 export declare function openPageController(lane: Lane): Promise<PageController>;
-/** Bring a lane's browser to the front on macOS, because the user has to do something in it. */
+/** Bring a lane's browser to the front, because the user has to do something in it. False when the system refused. */
+export declare function showBrowser(lane: Lane, tabRef?: string): Promise<boolean>;
+/** Bring a lane's browser to the front on macOS. */
 export declare function showMacBrowser(lane: Lane, tabRef?: string): Promise<boolean>;

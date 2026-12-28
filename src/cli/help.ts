@@ -105,7 +105,7 @@ COMMANDS:
                        --tab accepts a tab id, 0-based index, or url/title substring.
                        (Firefox tab ids change between calls — use index/substring.)
                   tabs                        list open tabs (id, url, title)
-                  show                        macOS: bring the browser to the front, for when the
+                  show                        macOS/Windows: bring the browser to the front, for when the
                                               user must act in it (it otherwise stays behind)
                   newtab [--url <url>]        open a NEW TAB in the lane's existing browser —
                                               the RAM-friendly way to get more pages (~100-200 MB/tab

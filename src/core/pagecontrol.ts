@@ -7,6 +7,8 @@ import { isSafeInitialUrl } from "./chrome.js";
 import { BidiClient } from "./bidi.js";
 import { CdpClient, CdpError, activateCdpTab, createCdpTab, listCdpPages } from "./cdp.js";
 import { ensureMacWindow, frontmostMacPid, openQuietWindow, openTabBehind, showMacApp } from "./mac-app.js";
+import { bringOnScreen, ensureWindowsWindow } from "./win-app.js";
+import { focusChromeWindow } from "../dashboard/focus.js";
 import { clickExpr, evalWrapperExpr, fillExpr, metaExpr, textExpr } from "./pagejs.js";
 
 /**
@@ -251,8 +253,9 @@ class CdpPageController implements PageController {
     return { id: target.id, url: target.url };
   }
 
-  /** On macOS, never take the user's screen: not with a new window, nor by switching tabs in a browser they are using. */
+  /** Never take the user's screen: not with a new window, nor (on macOS) by switching tabs in a browser they are using. */
   private async openTab(): Promise<{ id: string; url: string }> {
+    if (process.platform === "win32" && (await listCdpPages(this.port)).length === 0) return { id: await openQuietWindow(this.port, "about:blank"), url: "about:blank" };
     if (process.platform === "darwin") {
       if ((await listCdpPages(this.port)).length === 0) return { id: await openQuietWindow(this.port, "about:blank"), url: "about:blank" };
       const front = await frontmostMacPid();
@@ -342,9 +345,33 @@ export async function openPageController(lane: Lane): Promise<PageController> {
   }
 }
 
-/** Bring a lane's browser to the front on macOS, because the user has to do something in it. */
+/** Bring a lane's browser to the front, because the user has to do something in it. False when the system refused. */
+export async function showBrowser(lane: Lane, tabRef?: string): Promise<boolean> {
+  return process.platform === "win32" ? showWindowsBrowser(lane, tabRef) : showMacBrowser(lane, tabRef);
+}
+
+async function showWindowsBrowser(lane: Lane, tabRef?: string): Promise<boolean> {
+  if (laneBrowser(lane) === "firefox") throw new PageControlError("showing Firefox on purpose isn't supported on Windows; its window is already on the desktop");
+  const { verdict } = await checkLane(lane);
+  if (verdict.kind !== "safe-attach" || !verdict.observation.pid) {
+    throw new PageControlError(`lane ${lane.id} has no browser of its own running (${verdict.kind}). Open it first.`);
+  }
+  const port = lane.chromeDebugPort!;
+  await ensureWindowsWindow(lane);
+  const pages = await listCdpPages(port);
+  const tab = tabRef ? pickTab(pages, tabRef) : pages[0];
+  if (tab) {
+    if (tabRef) await activateCdpTab(port, tab.id);
+    await bringOnScreen(port, tab.id, verdict.observation.pid);
+  }
+  const shown = await focusChromeWindow(verdict.observation.pid);
+  if (!shown.ok && shown.error) throw new PageControlError(shown.error);
+  return shown.ok;
+}
+
+/** Bring a lane's browser to the front on macOS. */
 export async function showMacBrowser(lane: Lane, tabRef?: string): Promise<boolean> {
-  if (process.platform !== "darwin") throw new PageControlError("showing a browser on purpose is only needed on macOS; here its window is already on the desktop");
+  if (process.platform !== "darwin") throw new PageControlError("showing a browser on purpose is only needed on macOS and Windows; here its window is already on the desktop");
   const { verdict } = await checkLane(lane);
   if (verdict.kind !== "safe-attach" || !verdict.observation.pid) {
     throw new PageControlError(`lane ${lane.id} has no browser of its own running (${verdict.kind}). Open it first.`);

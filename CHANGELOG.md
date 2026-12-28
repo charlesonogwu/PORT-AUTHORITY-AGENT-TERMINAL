@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Windows: Chrome and Edge no longer take the keyboard when an agent opens them.
+  They start without a window, which then opens behind the user's windows, or
+  off-screen in `mode="background"`. They still quit when their last window
+  closes. `show_browser` (`portpilot page show`) works on Windows too, and brings
+  an off-screen browser onto the desktop and taskbar first. Firefox on Windows is unchanged.
 - macOS: agent browsers no longer come to the front, switch the Space or take
   the keyboard. Chrome activates itself when it starts with a window, so
   PortPilot now starts it without one and opens the window in the background;

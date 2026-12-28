@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { assertModeSupported, evaluateBrowserAttachLive, launchBrowserForLane } from "../core/browsers.js";
+import { assertModeSupported, evaluateBrowserAttach, evaluateBrowserAttachLive, launchBrowserForLane } from "../core/browsers.js";
 import { loadConfig } from "../core/config.js";
 import { resolveChromeMode } from "../core/chrome.js";
 import { laneBrowser } from "../core/lane.js";
 import { ensureMacWindow, openQuietWindow } from "../core/mac-app.js";
+import { ensureWindowsWindow, openFirstWindow } from "../core/win-app.js";
 import { portpilotHome } from "../core/paths.js";
 import { listLanes, updateRegistry } from "../core/registry.js";
 import { confirmObservations } from "../core/port-truth.js";
@@ -11,6 +12,7 @@ import { scanNative } from "../core/scanner.js";
 import { createBrowserOwner } from "./browser-owner.js";
 import { createSupervisorClient } from "./client.js";
 import { closeBrowserForLane } from "./close-browser.js";
+import { WINDOWLESS_START, quitWithLastWindow } from "./last-window.js";
 import { markSupervisorDisconnected, reconcileBrowserLanes } from "./reconcile.js";
 import { startSupervisorServer } from "./server.js";
 export async function persistBrowserIdentity(updated) {
@@ -34,6 +36,12 @@ export async function startProductionSupervisor(home = portpilotHome()) {
     let initializationError;
     let resolveReady;
     const ready = new Promise((resolve) => { resolveReady = resolve; });
+    const onWindows = process.platform === "win32";
+    const stopping = new AbortController();
+    const watchLastWindow = (lane) => {
+        if (onWindows)
+            void quitWithLastWindow(lane.chromeDebugPort, { signal: stopping.signal }).catch(() => { }); // already gone
+    };
     const owner = createBrowserOwner({
         supervisorId,
         getLane: async (id) => (await listLanes()).find((lane) => lane.id === id),
@@ -48,8 +56,14 @@ export async function startProductionSupervisor(home = portpilotHome()) {
                 ...(request.initialUrl ? { initialUrl: request.initialUrl } : {}),
             });
         },
-        openWindow: async (lane, url) => { await openQuietWindow(lane.chromeDebugPort, url); },
-        ensureWindow: ensureMacWindow,
+        openWindow: async (lane, url, launched) => {
+            if (onWindows)
+                await openFirstWindow(lane.chromeDebugPort, url, launched);
+            else
+                await openQuietWindow(lane.chromeDebugPort, url);
+        },
+        afterWindow: watchLastWindow,
+        ensureWindow: onWindows ? ensureWindowsWindow : ensureMacWindow,
         persist: persistBrowserIdentity,
         close: closeBrowserForLane,
     });
@@ -68,7 +82,8 @@ export async function startProductionSupervisor(home = portpilotHome()) {
             return owner.close(request);
         },
     };
-    const handle = await startSupervisorServer({ home, handlers, supervisorId, waitUntilReady });
+    const server = await startSupervisorServer({ home, handlers, supervisorId, waitUntilReady });
+    const handle = { ...server, close: () => { stopping.abort(); return server.close(); } };
     try {
         // A listener table that drops a live browser's port would mark that
         // browser crashed; confirm every lane's debug port with the kernel first.
@@ -77,6 +92,12 @@ export async function startProductionSupervisor(home = portpilotHome()) {
             .map((lane) => lane.chromeDebugPort);
         const observations = await confirmObservations(lanePorts, await scanNative());
         await updateRegistry((lanes) => reconcileBrowserLanes(lanes, observations, supervisorId));
+        // Browsers outlive the supervisor; pick up the ones the last one was watching.
+        for (const lane of await listLanes()) {
+            const verdict = evaluateBrowserAttach(lane, observations);
+            if (verdict.kind === "safe-attach" && verdict.observation.commandLine?.includes(WINDOWLESS_START))
+                watchLastWindow(lane);
+        }
         resolveReady();
         return handle;
     }

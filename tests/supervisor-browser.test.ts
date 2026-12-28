@@ -292,7 +292,7 @@ test("a deadline expiring during registry persistence prevents the browser spawn
 
 /** A Mac browser started without a window: the port answers from the `up`-th check on, and windows are counted. */
 function windowless(options: { up: number; openWindow?: () => Promise<void> }) {
-  const state = { checks: 0, windows: [] as Array<string | undefined>, lane: lane() };
+  const state = { checks: 0, windows: [] as Array<string | undefined>, watched: 0, lane: lane() };
   const attached: ChromeAttachVerdict = { kind: "safe-attach", port: 9322, observation: { port: 9322, pid: 4242, source: "native" } };
   const owner = createBrowserOwner({
     supervisorId: "supervisor-window",
@@ -300,6 +300,7 @@ function windowless(options: { up: number; openWindow?: () => Promise<void> }) {
     check: async () => ++state.checks >= options.up ? attached : { kind: "safe-free", port: 9322 },
     launch: async () => ({ binary: "chrome", args: [], spawned: true, mode: "visible", windowUrl: "https://example.com/" }),
     openWindow: async (_lane, url) => { await options.openWindow?.(); state.windows.push(url); },
+    afterWindow: () => { state.watched += 1; },
     ensureWindow: async (_lane, url) => { if (state.windows.length > 0) return false; state.windows.push(url); return true; },
     persist: async (updated) => { state.lane = updated; },
     close: async () => true,
@@ -329,5 +330,6 @@ test("a retry after the window failed to open opens it, and the browser stays re
   await assert.rejects(owner.launch({ laneId: "lane-a" }), /no window/);
   assert.equal(state.lane.browserState, "recoverable");
   assert.equal(state.lane.browserPid, 4242);
+  assert.equal(state.watched, 1, "a browser left without a window is watched too, so it can't linger");
   assert.equal((await owner.launch({ laneId: "lane-a" })).openedWindow, true);
 });

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { CdpClient, CdpError, listCdpPages } from "./cdp.js";
+import { CdpClient, browserSocketUrl, listCdpPages } from "./cdp.js";
 import { laneBrowser } from "./lane.js";
 /**
  * Keeps agent browsers out of the user's way on macOS.
@@ -22,12 +22,7 @@ export async function startMacAppQuietly(bundle, args) {
     await run("/usr/bin/open", ["-g", "-n", "-a", bundle, "--args", ...args], { timeout: 10_000 });
 }
 async function createTarget(port, params) {
-    const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5_000) })
-        .catch(() => { throw new CdpError(`could not reach CDP on http://127.0.0.1:${port} — is the lane's browser running?`); });
-    const { webSocketDebuggerUrl } = (await res.json());
-    if (!webSocketDebuggerUrl)
-        throw new CdpError("the browser did not report a DevTools address");
-    const client = await CdpClient.connect(webSocketDebuggerUrl);
+    const client = await CdpClient.connect(await browserSocketUrl(port));
     try {
         return String((await client.send("Target.createTarget", params)).targetId);
     }
