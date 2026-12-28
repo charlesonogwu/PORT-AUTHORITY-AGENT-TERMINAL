@@ -42,7 +42,7 @@ async function signIn(ctx: VaultCliContext): Promise<void> {
   if (!lane) throw new VaultError("bad_input", `no lane found for immutable PPID ${laneId}`);
   let page: PageController | undefined;
   try {
-    page = await openPageController(lane);
+    page = await openPageController(lane, { recheck: true });
     const tab = flagString(ctx.args, "tab");
     const usernameSelector = flagString(ctx.args, "username-selector");
     const passwordSelector = flagString(ctx.args, "password-selector");

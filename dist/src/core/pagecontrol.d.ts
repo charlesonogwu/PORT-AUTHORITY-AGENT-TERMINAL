@@ -69,8 +69,12 @@ export interface PageController {
  * index/substring are the stable ways to address a Firefox tab.
  */
 export declare function pickTab(tabs: PageTab[], ref: string | undefined): PageTab;
+export interface OpenPageOptions {
+    /** Check the port's owner from scratch even if this browser was verified before. Used before typing a password. */
+    recheck?: boolean;
+}
 /**
  * Open a controller for a lane's browser. Enforces the safety contract:
  * the port must hold OUR browser with OUR profile (verdict safe-attach).
  */
-export declare function openPageController(lane: Lane): Promise<PageController>;
+export declare function openPageController(lane: Lane, options?: OpenPageOptions): Promise<PageController>;

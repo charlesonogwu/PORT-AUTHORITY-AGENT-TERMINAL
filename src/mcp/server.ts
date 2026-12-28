@@ -810,7 +810,7 @@ export function buildMcpServer(): McpServer {
       let page: PageController | undefined;
       try {
         return await vaultCall(async () => {
-          page = await openPageController(selected.lane!);
+          page = await openPageController(selected.lane!, { recheck: true });
           return {
             ...(await signInFromVault(page, {
               item: args.item,
