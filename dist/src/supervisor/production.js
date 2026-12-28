@@ -3,6 +3,7 @@ import { assertModeSupported, evaluateBrowserAttachLive, launchBrowserForLane } 
 import { loadConfig } from "../core/config.js";
 import { resolveChromeMode } from "../core/chrome.js";
 import { laneBrowser } from "../core/lane.js";
+import { openQuietWindow } from "../core/mac-app.js";
 import { portpilotHome } from "../core/paths.js";
 import { listLanes, updateRegistry } from "../core/registry.js";
 import { confirmObservations } from "../core/port-truth.js";
@@ -47,6 +48,7 @@ export async function startProductionSupervisor(home = portpilotHome()) {
                 ...(request.initialUrl ? { initialUrl: request.initialUrl } : {}),
             });
         },
+        openWindow: async (lane, url) => { await openQuietWindow(lane.chromeDebugPort, url); },
         persist: persistBrowserIdentity,
         close: closeBrowserForLane,
     });

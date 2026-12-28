@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import { isWindows } from "./paths.js";
 import { Lane, normalizeCwd } from "./lane.js";
+import { macAppBundle, startMacAppQuietly } from "./mac-app.js";
 import { PortObservation, observationsForPort } from "./scanner.js";
 
 /**
@@ -92,12 +93,14 @@ export function evaluateChromeAttach(lane: Lane, observations: PortObservation[]
  *   - "visible"    — normal headed Chrome on the active desktop (default;
  *                    unchanged historical behaviour). Use for tasks that need
  *                    a human (login, captcha).
+ *                    On macOS it opens behind the user's windows; see mac-app.ts.
  *   - "background" — a REAL headed Chrome that renders fully off-screen and
  *                    never appears on the visible desktop. Cookies, extensions
  *                    and anti-bot fingerprint stay identical to a normal
  *                    browser (unlike headless, which many sites block), but no
  *                    window disturbs the user. Ideal for non-interactive CDP
- *                    automation.
+ *                    automation. macOS moves off-screen windows back on screen,
+ *                    so there it is a normal window behind the user's.
  *   - "headless"   — `--headless=new`; no window at all. Lowest footprint, but
  *                    many sites (eBay, etc.) detect and block headless Chrome.
  */
@@ -188,7 +191,11 @@ export function resolveChromeMode(
 }
 
 /** The extra Chrome flags implied by a launch mode. */
-export function modeLaunchArgs(mode: ChromeLaunchMode): string[] {
+export function modeLaunchArgs(mode: ChromeLaunchMode, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === "darwin" && mode !== "headless") {
+    // Pages must keep running while their window is covered or in another Space.
+    return ["--disable-backgrounding-occluded-windows"];
+  }
   switch (mode) {
     case "headless":
       return ["--headless=new"];
@@ -206,6 +213,8 @@ export interface LaunchChromeOptions {
   binaryPath?: string;
   /** When true, skip launching and just return the resolved command + args. */
   dryRun?: boolean;
+  /** Defaults to this computer's; tests pass one. */
+  platform?: NodeJS.Platform;
   /**
    * Launch visibility. Defaults to "visible". See ChromeLaunchMode. The mode's
    * flags are injected ahead of `extraArgs` (and always before `initialUrl`).
@@ -404,7 +413,7 @@ export function buildLaunchPlan(lane: Lane, opts: LaunchChromeOptions = {}): Lau
     ...HARDENING_ARGS,
     // Mode flags (off-screen for background, --headless=new for headless,
     // nothing for visible) go before any caller extraArgs and the URL.
-    ...modeLaunchArgs(mode),
+    ...modeLaunchArgs(mode, opts.platform),
   ];
   if (opts.extraArgs) args.push(...opts.extraArgs);
   // initialUrl must be the LAST positional arg — Chrome treats trailing
@@ -429,6 +438,16 @@ export interface LaunchResult {
   spawned: boolean;
   /** The visibility mode the lane was launched with. */
   mode: ChromeLaunchMode;
+  /** Set when the browser was started without a window: open one on this URL (openQuietWindow) once its port answers. */
+  windowUrl?: string;
+}
+
+/** The macOS start that doesn't take the focus: through the app bundle, with no window yet. */
+export function quietMacPlan(plan: LaunchPlan, opts: LaunchChromeOptions): { bundle: string; args: string[]; windowUrl: string } | undefined {
+  const bundle = macAppBundle(plan.binary);
+  if ((opts.platform ?? process.platform) !== "darwin" || opts.mode === "headless" || !bundle) return undefined;
+  const args = opts.initialUrl ? plan.args.slice(0, -1) : plan.args;
+  return { bundle, args: [...args, "--no-startup-window"], windowUrl: opts.initialUrl || "chrome://newtab/" };
 }
 
 /**
@@ -448,6 +467,11 @@ export async function launchChromeForLane(lane: Lane, opts: LaunchChromeOptions 
   await mkdir(plan.profileDir, { recursive: true });
   if (opts.dryRun) {
     return { binary: plan.binary, args: plan.args, spawned: false, mode };
+  }
+  const quiet = quietMacPlan(plan, opts);
+  if (quiet) {
+    await startMacAppQuietly(quiet.bundle, quiet.args);
+    return { binary: plan.binary, args: quiet.args, spawned: true, mode, windowUrl: quiet.windowUrl };
   }
   const detached = opts.detached !== false;
   const child = spawn(plan.binary, plan.args, {

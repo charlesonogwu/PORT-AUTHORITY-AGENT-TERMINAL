@@ -15,6 +15,8 @@ export interface BrowserOwnerDependencies {
   getLane(id: string): Promise<Lane | undefined>;
   check(lane: Lane, signal?: AbortSignal): Promise<ChromeAttachVerdict>;
   launch(lane: Lane, request: SupervisorLaunchRequest): Promise<LaunchResult>;
+  /** Open the first window of a browser that was started without one. */
+  openWindow?(lane: Lane, url: string): Promise<void>;
   persist(lane: Lane): Promise<void>;
   close(lane: Lane): Promise<boolean>;
   verifyAttempts?: number;
@@ -165,6 +167,8 @@ export function createBrowserOwner(deps: BrowserOwnerDependencies): SupervisorHa
             throw new Error(`launched browser pid mismatch: spawned ${result.pid}, observed ${verifiedPid}`);
           }
           const pid = verifiedPid ?? result.pid;
+          spawnedPid = pid;
+          if (result.windowUrl !== undefined) await deps.openWindow?.(lane, result.windowUrl);
           await deps.persist(withIdentity(lane, {
             supervisorId: deps.supervisorId,
             state: "active",

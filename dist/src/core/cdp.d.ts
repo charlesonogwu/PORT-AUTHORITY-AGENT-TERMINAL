@@ -26,6 +26,8 @@ export declare function listCdpPages(port: number, timeoutMs?: number): Promise<
  *  opens on about:blank; navigation is the caller's job so the wait-for-load
  *  semantics stay identical to every other navigate. */
 export declare function createCdpTab(port: number, timeoutMs?: number): Promise<CdpTarget>;
+/** Make a tab the one showing in its window. */
+export declare function activateCdpTab(port: number, id: string, timeoutMs?: number): Promise<void>;
 export declare class CdpClient {
     private ws;
     private nextId;

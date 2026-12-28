@@ -230,6 +230,11 @@ directly; for firefox, use the `page_*` tools — they speak BiDi for you.
 | `background` | **Real headed browser rendered fully off-screen.** Never appears on a monitor, never steals focus | Non-interactive read/click automation. Same cookies, extensions, and anti-bot fingerprint as a normal browser. Chrome/Edge only. |
 | `headless` | No window (`--headless=new`; `-headless` on Firefox) | Lowest footprint, but many sites detect and block headless browsers. |
 
+On macOS every mode is quiet: windows open behind yours and never take the
+screen or keyboard, and `background` is a normal window behind yours (macOS
+doesn't keep windows off-screen). When you need to act in the browser, the agent
+brings it to the front with `show_browser`, or run `portpilot page show`.
+
 Set a machine-wide default with `chromeMode` in `~/.portpilot/config.json` or the
 `PORTPILOT_CHROME_MODE` env var. Precedence: **per-call `mode` > env var > config
 > `visible`**.

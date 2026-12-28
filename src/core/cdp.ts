@@ -70,6 +70,13 @@ export async function createCdpTab(port: number, timeoutMs = 5_000): Promise<Cdp
   return out;
 }
 
+/** Make a tab the one showing in its window. */
+export async function activateCdpTab(port: number, id: string, timeoutMs = 5_000): Promise<void> {
+  const res = await fetch(`http://127.0.0.1:${port}/json/activate/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(timeoutMs) })
+    .catch(() => { throw new CdpError(`could not reach CDP on http://127.0.0.1:${port} to switch tabs`); });
+  if (!res.ok) throw new CdpError(`CDP /json/activate failed: HTTP ${res.status}`);
+}
+
 interface CdpResponse {
   id?: number;
   result?: Record<string, unknown>;

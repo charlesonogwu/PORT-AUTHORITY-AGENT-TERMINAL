@@ -135,6 +135,9 @@ export function createBrowserOwner(deps) {
                         throw new Error(`launched browser pid mismatch: spawned ${result.pid}, observed ${verifiedPid}`);
                     }
                     const pid = verifiedPid ?? result.pid;
+                    spawnedPid = pid;
+                    if (result.windowUrl !== undefined)
+                        await deps.openWindow?.(lane, result.windowUrl);
                     await deps.persist(withIdentity(lane, {
                         supervisorId: deps.supervisorId,
                         state: "active",

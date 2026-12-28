@@ -8,7 +8,7 @@ import { AmbiguousLaneError, DEFAULT_PRUNE_AGE_MS, filterLanes, listLanes, markS
 import { scanPorts, hasSonar } from "../core/scanner.js";
 import { evaluateChromeAttach, launchChromeForLane, resolveChromeMode } from "../core/chrome.js";
 import { assertModeSupported, browserLabel, launchBrowserForLane, normalizeBrowserKind } from "../core/browsers.js";
-import { openPageController } from "../core/pagecontrol.js";
+import { openPageController, showMacBrowser } from "../core/pagecontrol.js";
 import { portpilotHome, profilesDir, registryPath } from "../core/paths.js";
 import { deleteProfileDir, forgetProfile, listProfiles, selectPruneCandidates } from "../core/profiles.js";
 import { configForMachine, configPath, loadConfig, saveConfig, recommendForMachine } from "../core/config.js";
@@ -504,12 +504,20 @@ async function cmdOpen(ctx) {
  */
 async function cmdPage(ctx) {
     const sub = ctx.args.positional[0];
-    const subs = ["tabs", "newtab", "goto", "eval", "text", "click", "fill", "screenshot"];
+    const subs = ["tabs", "show", "newtab", "goto", "eval", "text", "click", "fill", "screenshot"];
     if (!sub || !subs.includes(sub)) {
         fail(ctx, `usage: portpilot page <${subs.join("|")}> --owner <n> --cwd <p> [--session <id>] [--tab <id>] ...`);
     }
     const tab = flagString(ctx.args, "tab");
     const lane = await selectedLane(ctx);
+    if (sub === "show") {
+        const shown = await showMacBrowser(lane, tab).catch((err) => fail(ctx, err.message, 3));
+        if (ctx.json)
+            emit(ctx, { ok: shown, shown });
+        else
+            ctx.stdout.write(shown ? "Brought the browser to the front.\n" : "macOS did not bring the browser to the front.\n");
+        return;
+    }
     let page;
     try {
         page = await openPageController(lane);
