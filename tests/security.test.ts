@@ -266,7 +266,7 @@ test("build-only image packages are not installed during global runtime install"
 
   assert.equal(prodDeps.sharp, undefined);
   assert.equal(prodDeps["png-to-ico"], undefined);
-  assert.equal(pkg.devDependencies?.sharp, "^0.34.5");
+  assert.equal(pkg.devDependencies?.sharp, "^0.35.6");
   assert.equal(pkg.devDependencies?.["png-to-ico"], "^3.0.1");
 });
 
