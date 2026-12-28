@@ -23,6 +23,8 @@ export interface VaultItem {
   id: string;
   name: string;
   folderId: string | null;
+  /** Bitwarden's "master password re-prompt". */
+  reprompt?: boolean;
   uris: VaultUri[];
 }
 
@@ -108,8 +110,8 @@ function isSharedSuffix(host: string): boolean {
  * complete either; the "Host" match setting in Bitwarden does this for any site.
  */
 const CUSTOMER_SUBDOMAINS = new Set([
-  "amazonaws.com", "azurewebsites.net", "blogspot.com", "cloudfront.net", "firebaseapp.com", "fly.dev", "github.io",
-  "gitlab.io", "glitch.me", "herokuapp.com", "myshopify.com", "neocities.org", "netlify.app", "ngrok.app", "ngrok.io",
+  "altervista.org", "amazonaws.com", "azurewebsites.net", "bigcartel.com", "blogspot.com", "carrd.co", "cloudfront.net",
+  "firebaseapp.com", "fly.dev", "github.io", "gitlab.io", "glitch.me", "herokuapp.com", "itch.io", "livejournal.com", "myshopify.com", "neocities.org", "netlify.app", "ngrok.app", "ngrok.io",
   "ngrok-free.app", "notion.site", "onrender.com", "pages.dev", "railway.app", "replit.app", "repl.co", "sharepoint.com",
   "squarespace.com", "substack.com", "surge.sh", "trycloudflare.com", "tumblr.com", "vercel.app", "web.app", "webflow.io",
   "weebly.com", "windows.net", "wixsite.com", "wordpress.com", "workers.dev", "zendesk.com",
@@ -175,8 +177,9 @@ export function urlAllowed(pageUrl: string, rules: LoginRule[]): boolean {
   return rules.some(rule => ruleAllows(rule, page));
 }
 
-/** True when the item sits in Ask first, a folder nested in it, or a folder this computer can't see. */
+/** True when the item asks for the master password again, or sits in Ask first, a folder nested in it, or a folder this computer can't see. */
 export function needsConfirmation(item: VaultItem, folders: VaultFolder[]): boolean {
+  if (item.reprompt) return true;
   if (!item.folderId) return false;
   const folder = folders.find(f => f.id === item.folderId);
   if (!folder) return true;

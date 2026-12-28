@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { systemProgram } from "./system-program.js";
 const QUERIES = ["ports", "owners", "processes", "debug-processes"];
 // tsx runs src/core; the published build runs dist/src/core.
 export const QUERY_FILE = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "../../scripts/dashboard-queries.ps1" : "../../../scripts/dashboard-queries.ps1", import.meta.url));
@@ -36,7 +37,7 @@ export function runPowerShellQuery(script, timeoutMs, signal) {
     if (!QUERIES.includes(script))
         return Promise.reject(new Error("Unknown PowerShell query"));
     return new Promise((resolve, reject) => {
-        const child = spawn("powershell.exe", [...POWERSHELL_ARGS, QUERY_FILE, "-Query", script], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, signal });
+        const child = spawn(systemProgram("powershell.exe"), [...POWERSHELL_ARGS, QUERY_FILE, "-Query", script], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, signal });
         let stdout = "";
         let stderr = "";
         let timedOut = false;
@@ -99,7 +100,7 @@ export function createPersistentPowerShell(options = {}) {
         idleTimer.unref();
     };
     const start = () => {
-        const proc = spawn("powershell.exe", [...POWERSHELL_ARGS, sessionFile], {
+        const proc = spawn(systemProgram("powershell.exe"), [...POWERSHELL_ARGS, sessionFile], {
             stdio: ["pipe", "pipe", "pipe"],
             windowsHide: true,
         });

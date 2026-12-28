@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { isWindows } from "./paths.js";
 import { runPowerShellQuery, type PowerShellQuery, type PowerShellRunner } from "./powershell-host.js";
+import { systemProgram } from "./system-program.js";
 
 /**
  * One observation of a TCP listener on the local machine.
@@ -276,7 +277,7 @@ async function scanWindowsNative(opts: ScanOptions): Promise<PortObservation[]> 
   let fallbackAvailable = false;
   if (seen.size === 0) {
     try {
-      const res = await runCommand("netstat.exe", ["-ano", "-p", "TCP"], { signal: opts.signal, timeoutMs: 6000 });
+      const res = await runCommand(systemProgram("netstat.exe"), ["-ano", "-p", "TCP"], { signal: opts.signal, timeoutMs: 6000 });
       fallbackAvailable = res.code === 0;
       if (!fallbackAvailable) throw new Error(`netstat exited with code ${res.code}`);
       for (const line of res.stdout.split(/\r?\n/)) {

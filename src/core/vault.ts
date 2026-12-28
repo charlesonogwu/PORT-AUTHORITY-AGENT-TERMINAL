@@ -93,6 +93,8 @@ interface BwItem {
   name: string;
   type: number;
   folderId: string | null;
+  /** 1 when the login asks for the master password again before use. */
+  reprompt?: number;
   fields?: VaultField[] | null;
   login?: { username?: string | null; password?: string | null; uris?: Array<{ uri?: string | null; match?: number | null }> | null } | null;
 }
@@ -176,6 +178,7 @@ function toFullItem(raw: BwItem): FullItem {
     name: raw.name,
     type: raw.type,
     folderId: raw.folderId ?? null,
+    reprompt: raw.reprompt === 1,
     uris,
     username: raw.login?.username ?? "",
     password: raw.login?.password ?? "",

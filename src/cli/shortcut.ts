@@ -24,6 +24,7 @@ import {
   stagedBinaryPath,
 } from "../dashboard/launch.js";
 import { portpilotHome } from "../core/paths.js";
+import { systemProgram } from "../core/system-program.js";
 
 export const DEFAULT_DASHBOARD_PORT = 7321; // legacy export; unused since 0.2.0
 export const SHORTCUT_FILENAME = "portpilot.lnk";
@@ -70,7 +71,7 @@ async function resolveDesktopFolder(): Promise<string> {
   }
   return new Promise((resolve) => {
     const child = spawn(
-      "powershell.exe",
+      systemProgram("powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('Desktop')"],
       { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
     );
@@ -169,7 +170,7 @@ interface RunResult { ok: boolean; stderr: string; }
 function runPowerShell(script: string): Promise<RunResult> {
   return new Promise((resolve) => {
     const child = spawn(
-      "powershell.exe",
+      systemProgram("powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-Command", script],
       { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
     );
@@ -274,7 +275,7 @@ async function startMenuFolder(): Promise<string> {
   if (process.platform !== "win32") return "";
   return new Promise((resolve) => {
     const child = spawn(
-      "powershell.exe",
+      systemProgram("powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('Programs')"],
       { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
     );

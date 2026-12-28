@@ -114,6 +114,7 @@ function toFullItem(raw) {
         name: raw.name,
         type: raw.type,
         folderId: raw.folderId ?? null,
+        reprompt: raw.reprompt === 1,
         uris,
         username: raw.login?.username ?? "",
         password: raw.login?.password ?? "",

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { isWindows } from "./paths.js";
 import { runPowerShellQuery } from "./powershell-host.js";
+import { systemProgram } from "./system-program.js";
 function runCommand(cmd, args, opts = {}) {
     return new Promise((resolve, reject) => {
         const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, signal: opts.signal });
@@ -236,7 +237,7 @@ async function scanWindowsNative(opts) {
     let fallbackAvailable = false;
     if (seen.size === 0) {
         try {
-            const res = await runCommand("netstat.exe", ["-ano", "-p", "TCP"], { signal: opts.signal, timeoutMs: 6000 });
+            const res = await runCommand(systemProgram("netstat.exe"), ["-ano", "-p", "TCP"], { signal: opts.signal, timeoutMs: 6000 });
             fallbackAvailable = res.code === 0;
             if (!fallbackAvailable)
                 throw new Error(`netstat exited with code ${res.code}`);

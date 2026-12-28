@@ -69,8 +69,8 @@ function isSharedSuffix(host) {
  * complete either; the "Host" match setting in Bitwarden does this for any site.
  */
 const CUSTOMER_SUBDOMAINS = new Set([
-    "amazonaws.com", "azurewebsites.net", "blogspot.com", "cloudfront.net", "firebaseapp.com", "fly.dev", "github.io",
-    "gitlab.io", "glitch.me", "herokuapp.com", "myshopify.com", "neocities.org", "netlify.app", "ngrok.app", "ngrok.io",
+    "altervista.org", "amazonaws.com", "azurewebsites.net", "bigcartel.com", "blogspot.com", "carrd.co", "cloudfront.net",
+    "firebaseapp.com", "fly.dev", "github.io", "gitlab.io", "glitch.me", "herokuapp.com", "itch.io", "livejournal.com", "myshopify.com", "neocities.org", "netlify.app", "ngrok.app", "ngrok.io",
     "ngrok-free.app", "notion.site", "onrender.com", "pages.dev", "railway.app", "replit.app", "repl.co", "sharepoint.com",
     "squarespace.com", "substack.com", "surge.sh", "trycloudflare.com", "tumblr.com", "vercel.app", "web.app", "webflow.io",
     "weebly.com", "windows.net", "wixsite.com", "wordpress.com", "workers.dev", "zendesk.com",
@@ -144,8 +144,10 @@ export function urlAllowed(pageUrl, rules) {
     const page = { href: url.href, host: url.host.toLowerCase(), hostname };
     return rules.some(rule => ruleAllows(rule, page));
 }
-/** True when the item sits in Ask first, a folder nested in it, or a folder this computer can't see. */
+/** True when the item asks for the master password again, or sits in Ask first, a folder nested in it, or a folder this computer can't see. */
 export function needsConfirmation(item, folders) {
+    if (item.reprompt)
+        return true;
     if (!item.folderId)
         return false;
     const folder = folders.find(f => f.id === item.folderId);

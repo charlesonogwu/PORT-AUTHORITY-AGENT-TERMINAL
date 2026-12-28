@@ -378,6 +378,8 @@ const defaultClaudeRunner: ClaudeCliRunner = (claudeBin, args) =>
       stdio: ["ignore", "pipe", "pipe"],
       shell: true,
       windowsHide: true,
+      // cmd.exe would otherwise run a "claude" from the current folder first.
+      env: { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" },
     });
     let stdout = "";
     let stderr = "";

@@ -157,6 +157,15 @@ test("an explicit password selector must point at a password field", () => {
   assert.equal(visible._value, "");
 });
 
+test("a field given by selector may be read-only until it gets the focus", () => {
+  const pass = new FakeInput({ id: "p", type: "password" });
+  pass.readOnly = true;
+  assert.equal(fill("https://amazon.com/", [pass], { passwordSelector: "#p" }).code, "field_not_usable");
+  pass.focus = () => { pass.readOnly = false; };
+  assert.equal(fill("https://amazon.com/", [pass], { passwordSelector: "#p" }).ok, true);
+  assert.equal(pass._value, SECRET);
+});
+
 test("a field given by selector must be visible, editable and of the right kind", () => {
   const hiddenPass = new FakeInput({ id: "p", type: "password", hidden: true });
   assert.deepEqual(fill("https://amazon.com/", [hiddenPass], { passwordSelector: "#p" }), { ok: false, code: "field_not_usable", field: "password" });

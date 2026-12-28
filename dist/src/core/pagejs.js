@@ -129,6 +129,7 @@ export function loginFillExpr(input) {
         pw = document.querySelector(passSel);
         if (!pw) return { ok: false, code: "selector_not_found", field: "password" };
         if (pw.tagName !== "INPUT" || typeOf(pw) !== "password") return { ok: false, code: "not_a_password_field" };
+        pw.focus(); // some forms are read-only until focused
         if (!usable(pw)) return { ok: false, code: "field_not_usable", field: "password" };
       } else {
         pw = inputs.find((el) => typeOf(el) === "password") || null;
@@ -140,6 +141,7 @@ export function loginFillExpr(input) {
       if (userSel !== null) {
         user = document.querySelector(userSel);
         if (!user) return { ok: false, code: "selector_not_found", field: "username" };
+        if (user.tagName === "INPUT") user.focus();
         if (user.tagName !== "INPUT" || typeOf(user) === "password" || !usable(user)) return { ok: false, code: "field_not_usable", field: "username" };
       } else if (pw) {
         // Only look inside the password's own form, so a header search box is never the username.
