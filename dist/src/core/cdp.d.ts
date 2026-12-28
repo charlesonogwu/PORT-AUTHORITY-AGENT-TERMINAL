@@ -28,9 +28,13 @@ export declare function listCdpPages(port: number, timeoutMs?: number): Promise<
 export declare function createCdpTab(port: number, timeoutMs?: number): Promise<CdpTarget>;
 /** Make a tab the one showing in its window. */
 export declare function activateCdpTab(port: number, id: string, timeoutMs?: number): Promise<void>;
+/** Close one tab by id. */
+export declare function closeCdpTab(port: number, id: string, timeoutMs?: number): Promise<void>;
 export declare class CdpClient {
     private ws;
     private nextId;
+    /** Loader id of the document the last navigate() asked for. */
+    requestedLoaderId: string | undefined;
     private pending;
     private constructor();
     private rejectAll;
@@ -48,7 +52,10 @@ export declare class CdpClient {
     /** Evaluate an expression that RETURNS A JSON STRING (see pagejs.ts). */
     evalJson(expression: string): Promise<unknown>;
     /** The main frame's id, and the loader id that changes with every new document. */
-    private mainFrame;
+    mainFrame(): Promise<{
+        id: string;
+        loaderId: string;
+    }>;
     /**
      * Evaluate a JSON-string expression in a fresh isolated world on the main
      * frame. The page's own scripts share the DOM but not the globals, so they

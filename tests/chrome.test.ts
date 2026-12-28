@@ -225,8 +225,8 @@ test("buildLaunchPlan injects --headless=new for headless mode", () => {
 });
 
 test("buildLaunchPlan visible mode is unchanged (no mode flags) — regression guard", () => {
-  const visible = buildLaunchPlan(laneWith(), { binaryPath: "/usr/bin/chrome", mode: "visible" });
-  const omitted = buildLaunchPlan(laneWith(), { binaryPath: "/usr/bin/chrome" });
+  const visible = buildLaunchPlan(laneWith(), { binaryPath: "/usr/bin/chrome", mode: "visible", platform: "win32" });
+  const omitted = buildLaunchPlan(laneWith(), { binaryPath: "/usr/bin/chrome", platform: "win32" });
   assert.deepEqual(visible.args, omitted.args);
   assert.ok(!visible.args.some((a) => a.includes("--headless")));
   assert.ok(!visible.args.some((a) => a.includes("--window-position")));
