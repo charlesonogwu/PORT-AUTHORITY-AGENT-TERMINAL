@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Update dependencies with known vulnerabilities. In the published package:
+  cross-spawn (command injection on Windows, critical) and hono. Build tools and
+  the dashboard: vite, sharp, esbuild, semver and several Rust crates. The
+  Windows dashboard is rebuilt with them, and its Tauri packages are held to the
+  same minor version as the Rust side, which the build requires.
+
 ### Added
 
 - Vault logins can list the projects they are used for, so agents can tell
