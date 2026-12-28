@@ -46,7 +46,8 @@ export function tabUse(before, now, cause, agent = {}) {
             if (last !== "h" || !actedAt || now.startedAt < actedAt || now.startedAt > actedAt + NAVIGATION_GRACE_MS)
                 return "used";
         }
-        return now.trail === last ? "untouched" : "looked";
+        // Accepted on timing alone, it could still be a page a person opened: never auto-close it.
+        return now.doc === agent.loaded && now.trail === last ? "untouched" : "looked";
     }
     if (now.trail.length >= MAX_TRAIL || !now.trail || !now.trail.startsWith(before.trail))
         return "looked";

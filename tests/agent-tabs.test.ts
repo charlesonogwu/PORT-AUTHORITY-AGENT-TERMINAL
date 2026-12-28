@@ -140,6 +140,7 @@ test("a page an agent's click opens slowly in a hidden tab stays the agent's", a
     let clickedAt = 0;
     await withAgentTab(lane, await page(lane, AGENT), "act", async () => { clickedAt = Date.now(); });
     change(AGENT, { doc: "60", startedAt: clickedAt, trail: "h" });
+    assert.equal(await closeLeftoverAgentTabs(lane, { finished: true, ...later() }), 0, "a person could have opened that page");
     assert.deepEqual(await closeAgentTab(lane, await page(lane, AGENT)), { closed: true });
   });
 });
@@ -170,7 +171,7 @@ test("tabUse: a new page is the agent's only if page_goto loaded it, or its clic
   assert.equal(tabUse(showing, next(11_000), "navigation", { actedAt: 10_000 }), "used", "could be a person's click");
   assert.equal(tabUse(showing, next(11_000), "navigation", { actedAt: 10_000, loaded: "c" }), "used");
   const hidden: TabState = { ...showing, trail: "vh" };
-  assert.equal(tabUse(hidden, next(11_000, "h"), "navigation", { actedAt: 10_000 }), "untouched");
+  assert.equal(tabUse(hidden, next(11_000, "h"), "navigation", { actedAt: 10_000 }), "looked", "the agent may close it, cleanup may not");
   assert.equal(tabUse(hidden, next(16_000, "h"), "navigation", { actedAt: 10_000 }), "used");
   assert.equal(tabUse(hidden, next(9_000, "h"), "navigation", { actedAt: 10_000 }), "used");
   assert.equal(tabUse(hidden, next(11_000, "h"), "none"), "used");
