@@ -2,7 +2,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,6 +64,8 @@ after(async () => { for (const cleanup of cleanups.reverse()) await cleanup(); }
 test("an agent's browser never comes to the front on macOS", { skip: chrome ? false : "needs macOS with Chrome", timeout: 90_000 }, async (t) => {
   const home = await mkdtemp(join(tmpdir(), "portpilot-focus-"));
   cleanups.push(() => rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  // Its own ports: other test files reserve from the default range at the same time.
+  await writeFile(join(home, "config.json"), JSON.stringify({ version: 1, chromeDebugRange: { start: 9700, end: 9749 } }));
   const env = { ...process.env, PORTPILOT_HOME: home, PORTPILOT_CHROME_BIN: chrome! } as Record<string, string>;
   const cli = fileURLToPath(new globalThis.URL("../src/cli/index.js", import.meta.url));
   const supervisor: ChildProcess = spawn(process.execPath, [cli, "supervisor", "serve"], { env, stdio: "ignore" });
@@ -102,6 +104,7 @@ test("an agent's browser never comes to the front on macOS", { skip: chrome ? fa
       assert.equal(opened.ok, true, JSON.stringify(opened));
       browserPids.add(opened.pid as number);
       const port = opened.lane.chromeDebugPort as number;
+      assert.ok(port >= 9700 && port <= 9749, `uses its own ports, got ${port}`);
       assert.deepEqual((await call("page_tabs", { laneId })).tabs.map((tab: { title: string }) => tab.title), ["one"], "one window, on the asked page");
       const { tab } = await during("page_newtab", () => call("page_newtab", { laneId, url: html("two") }));
       await during("page_goto", () => call("page_goto", { laneId, tab: tab.id, url: html("three") }));

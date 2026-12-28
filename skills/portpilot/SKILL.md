@@ -29,7 +29,7 @@ If `open` reports that the browser was already running, its `url` and `mode` wer
 
 ## Complete and verify
 
-Use PortPilot's `page_tabs`, `page_goto`, `page_newtab`, `page_text`, `page_eval`, `page_click`, `page_fill`, and `page_screenshot` as needed. Prefer new tabs inside this task's browser to extra browser processes. Page tools act on the first tab unless you pass `tab` (an id or index from `page_tabs` or `page_newtab`), so pass `tab` on every page call once the browser has more than one tab; saved-login browsers are shared and may already have other tabs. Verify navigation and actions from returned page state before reporting success.
+Use PortPilot's `page_tabs`, `page_goto`, `page_newtab`, `page_closetab`, `page_text`, `page_eval`, `page_click`, `page_fill`, and `page_screenshot` as needed. Prefer new tabs inside this task's browser to extra browser processes. Page tools act on the first tab unless you pass `tab` (an id or index from `page_tabs` or `page_newtab`), so pass `tab` on every page call once the browser has more than one tab; saved-login browsers are shared and may already have other tabs. Close each tab you opened with `page_closetab` when you are done with it, unless the user asked to see it. Verify navigation and actions from returned page state before reporting success.
 
 Keep browser scope and permissions within the user's request. Invoking this skill does not authorize unrelated external actions or create a new agent thread.
 
@@ -50,4 +50,4 @@ If the site texts or emails a sign-in code, get to the page that asks for it, th
 
 ## Finish
 
-`release_lane` only clears bookkeeping; it never closes the browser, and after it PortPilot can no longer find that browser to close it. To close a browser, call `close_browser` with its `laneId` first, and only when the user asked or when it is a temporary browser you created for this task. Leave saved-login browsers the user expects to revisit open.
+On macOS, `release_lane` also closes tabs you left behind that were never the one showing. Most tabs were, so close yours with `page_closetab` first. Otherwise `release_lane` only clears bookkeeping; it never closes the browser, and after it PortPilot can no longer find that browser to close it. To close a browser, call `close_browser` with its `laneId` first, and only when the user asked or when it is a temporary browser you created for this task. Leave saved-login browsers the user expects to revisit open.

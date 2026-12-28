@@ -110,6 +110,8 @@ COMMANDS:
                   newtab [--url <url>]        open a NEW TAB in the lane's existing browser —
                                               the RAM-friendly way to get more pages (~100-200 MB/tab
                                               vs ~0.5-1.5 GB for every extra lane/session)
+                  closetab --tab <id>         close a tab opened with newtab; tabs a person opened
+                                              or used stay open (chrome/edge)
                   goto --url <url>            navigate + wait for load, returns url+title
                   eval --expr <js>            evaluate a JS expression, returns its JSON value
                   text [--selector <css>]     visible text of page/element (capped 20k chars)

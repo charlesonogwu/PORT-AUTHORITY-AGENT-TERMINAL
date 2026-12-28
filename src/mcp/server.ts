@@ -10,7 +10,7 @@ import type { ChromeAttachVerdict } from "../core/chrome.js";
 import { loadConfig } from "../core/config.js";
 import { portpilotHome, profilesDir } from "../core/paths.js";
 import { BrowserKind, Lane, isStale, laneBrowser, normalizeCwd, nowIso } from "../core/lane.js";
-import { PageControlError, PageController, openPageController, showBrowser } from "../core/pagecontrol.js";
+import { PageControlError, PageController, openPageController, showBrowser, tidyMacTabs } from "../core/pagecontrol.js";
 import { createSupervisorClient } from "../supervisor/client.js";
 import { launchPersistentBrowser } from "../supervisor/routing.js";
 import { rememberSavedLogin, findSavedLogins } from "../core/saved-logins.js";
@@ -157,11 +157,13 @@ export function buildMcpServer(): McpServer {
       if (result.verdict.kind === "safe-attach") {
         if (args.url && !isSafeInitialUrl(args.url)) return jsonResult({ ok: false, error: `refusing to open "${args.url}"`, lane });
         const attached = await launchPersistentBrowser(lane, args.url ? { initialUrl: args.url } : {});
+        const closedLeftoverTabs = await tidyMacTabs(lane);
         return jsonResult({
           ok: true,
           alreadyRunning: true,
           browser,
           ...(attached.openedWindow ? { reopenedWindow: true, navigatedTo: args.url ?? null } : {}),
+          ...(closedLeftoverTabs ? { closedLeftoverTabs } : {}),
           lane: { ...lane, browserPid: attached.pid, browserState: "active" },
           dashboard: "PortPilot dashboard app (native; the user opens it from their desktop or with: paat dashboard)",
           message: attached.openedWindow
@@ -460,7 +462,7 @@ export function buildMcpServer(): McpServer {
     "release_lane",
     {
       title: "Release lane",
-      description: "Mark a lane as released. Does not kill processes. Set remove=true to delete the entry entirely.",
+      description: "Mark a lane as released. Does not kill processes. Set remove=true to delete the entry entirely. On macOS it also closes tabs you opened with page_newtab that were never the one showing. Most tabs were, so close yours with page_closetab first.",
       inputSchema: {
         laneId: exactLaneId,
         owner: optionalOwner,
@@ -473,12 +475,14 @@ export function buildMcpServer(): McpServer {
       const selected = await resolveToolLane(args, true);
       if (!selected.lane) return jsonResult({ ok: false, error: selected.error });
       const lane = selected.lane;
+      const closedLeftoverTabs = await tidyMacTabs(lane, { finished: true });
+      const tidied = closedLeftoverTabs ? { closedLeftoverTabs } : {};
       if (args.remove) {
         await removeLane(lane.id);
-        return jsonResult({ ok: true, removed: true, laneId: lane.id });
+        return jsonResult({ ok: true, removed: true, laneId: lane.id, ...tidied });
       }
       const updated = await setLaneStatus(lane.id, "released");
-      return jsonResult({ ok: true, released: true, lane: updated });
+      return jsonResult({ ok: true, released: true, lane: updated, ...tidied });
     },
   );
 
@@ -691,7 +695,8 @@ export function buildMcpServer(): McpServer {
         "PREFER THIS over reserving extra lanes with new sessionIds when you need several pages in the same project: a tab costs " +
         "~100-200 MB, while every extra lane is a WHOLE separate browser (~0.5-1.5 GB of RAM). Drive each tab independently via the " +
         "'tab' argument of the other page_* tools — on chrome/edge the returned tab id stays valid across calls; on firefox BiDi ids " +
-        "are per-call, so address tabs by 0-based index ('1') or a url/title substring instead. Works on all lane browsers.",
+        "are per-call, so address tabs by 0-based index ('1') or a url/title substring instead. Works on all lane browsers. " +
+        "Close each tab with page_closetab once you no longer need it.",
       inputSchema: {
         laneId: pageToolTarget.laneId,
         owner: pageToolTarget.owner,
@@ -701,6 +706,20 @@ export function buildMcpServer(): McpServer {
       },
     },
     async (args) => withPage(args, async (page) => ({ tab: await page.newTab(args.url) })),
+  );
+
+  server.registerTool(
+    "page_closetab",
+    {
+      title: "Close a tab you opened with page_newtab",
+      description:
+        "Close one tab when you are done with it. Only closes tabs an agent opened with page_newtab: a tab the user opened, or clicked or " +
+        "typed in, stays open and the result is {closed:false, reason}. So does a showing tab whose page changed by a click rather than " +
+        "page_goto, because PortPilot can't tell whose click it was. Leave a tab open if the user asked to see it. Never closes the " +
+        "browser's last tab (use close_browser). Chrome and Edge only.",
+      inputSchema: { ...pageToolTarget, tab: z.string().min(1).describe("The tab to close: the id page_newtab returned, or an index or url/title substring from page_tabs.") },
+    },
+    async (args) => withPage(args, async (page) => ({ result: await page.closeTab(args.tab) })),
   );
 
   server.registerTool(

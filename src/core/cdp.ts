@@ -86,6 +86,13 @@ export async function browserSocketUrl(port: number, timeoutMs = 5_000): Promise
   return webSocketDebuggerUrl;
 }
 
+/** Close one tab by id. */
+export async function closeCdpTab(port: number, id: string, timeoutMs = 5_000): Promise<void> {
+  const res = await fetch(`http://127.0.0.1:${port}/json/close/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(timeoutMs) })
+    .catch(() => { throw new CdpError(`could not reach CDP on http://127.0.0.1:${port} to close a tab`); });
+  if (!res.ok) throw new CdpError(`CDP /json/close failed: HTTP ${res.status}`);
+}
+
 interface CdpResponse {
   id?: number;
   method?: string;
@@ -96,6 +103,8 @@ interface CdpResponse {
 export class CdpClient {
   private ws: WebSocket;
   private nextId = 1;
+  /** Loader id of the document the last navigate() asked for. */
+  requestedLoaderId: string | undefined;
   private pending = new Map<number, { resolve: (r: CdpResponse) => void; reject: (e: Error) => void }>();
   /** Called for each event the browser sends; none come unless a command turned them on. */
   onEvent?: (method: string) => void;
@@ -185,6 +194,7 @@ export class CdpClient {
   /** Navigate and poll until document.readyState === "complete". */
   async navigate(url: string): Promise<{ url: string }> {
     const nav = await this.send("Page.navigate", { url });
+    this.requestedLoaderId = typeof nav.loaderId === "string" ? nav.loaderId : undefined;
     if (typeof nav.errorText === "string" && nav.errorText.length > 0) {
       throw new CdpError(`navigation failed: ${nav.errorText}`);
     }
@@ -224,7 +234,7 @@ export class CdpClient {
   }
 
   /** The main frame's id, and the loader id that changes with every new document. */
-  private async mainFrame(): Promise<{ id: string; loaderId: string }> {
+  async mainFrame(): Promise<{ id: string; loaderId: string }> {
     const tree = await this.send("Page.getFrameTree");
     const frame = (tree.frameTree as { frame?: { id?: string; loaderId?: string } } | undefined)?.frame;
     if (!frame?.id || !frame.loaderId) throw new CdpError("could not find the page's main frame");

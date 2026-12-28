@@ -8,7 +8,7 @@ import { AmbiguousLaneError, DEFAULT_PRUNE_AGE_MS, filterLanes, listLanes, markS
 import { scanPorts, hasSonar } from "../core/scanner.js";
 import { evaluateChromeAttach, isSafeInitialUrl, launchChromeForLane, resolveChromeMode } from "../core/chrome.js";
 import { assertModeSupported, browserLabel, launchBrowserForLane, normalizeBrowserKind } from "../core/browsers.js";
-import { openPageController, showBrowser } from "../core/pagecontrol.js";
+import { openPageController, showBrowser, tidyMacTabs } from "../core/pagecontrol.js";
 import { portpilotHome, profilesDir, registryPath } from "../core/paths.js";
 import { deleteProfileDir, forgetProfile, listProfiles, selectPruneCandidates } from "../core/profiles.js";
 import { configForMachine, configPath, loadConfig, saveConfig, recommendForMachine } from "../core/config.js";
@@ -299,6 +299,7 @@ async function cmdCheck(ctx) {
 }
 async function cmdRelease(ctx) {
     const lane = await selectedLane(ctx, true);
+    await tidyMacTabs(lane, { finished: true });
     if (flagBool(ctx.args, "remove")) {
         await removeLane(lane.id);
         if (ctx.json)
@@ -457,6 +458,7 @@ async function cmdOpen(ctx) {
         if (url && !isSafeInitialUrl(url))
             fail(ctx, `refusing to open "${url}"`);
         const attached = await launchPersistentBrowser(lane, url ? { initialUrl: url } : {});
+        await tidyMacTabs(lane);
         if (ctx.json)
             emit(ctx, { ok: true, alreadyRunning: true, browser, lane, pid: attached.pid, ...(attached.openedWindow ? { reopenedWindow: true } : {}) });
         else if (attached.openedWindow)
@@ -509,7 +511,7 @@ async function cmdOpen(ctx) {
  */
 async function cmdPage(ctx) {
     const sub = ctx.args.positional[0];
-    const subs = ["tabs", "show", "newtab", "goto", "eval", "text", "click", "fill", "screenshot"];
+    const subs = ["tabs", "show", "newtab", "closetab", "goto", "eval", "text", "click", "fill", "screenshot"];
     if (!sub || !subs.includes(sub)) {
         fail(ctx, `usage: portpilot page <${subs.join("|")}> --owner <n> --cwd <p> [--session <id>] [--tab <id>] ...`);
     }
@@ -539,6 +541,13 @@ async function cmdPage(ctx) {
             case "newtab":
                 payload = { tab: await page.newTab(flagString(ctx.args, "url") ?? ctx.args.positional[1]) };
                 break;
+            case "closetab": {
+                const ref = tab ?? ctx.args.positional[1];
+                if (!ref)
+                    fail(ctx, "page closetab requires --tab <id|index|substring>");
+                payload = { result: await page.closeTab(ref) };
+                break;
+            }
             case "goto": {
                 const url = flagString(ctx.args, "url") ?? ctx.args.positional[1];
                 if (!url)

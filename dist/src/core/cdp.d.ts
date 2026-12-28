@@ -30,9 +30,13 @@ export declare function createCdpTab(port: number, timeoutMs?: number): Promise<
 export declare function activateCdpTab(port: number, id: string, timeoutMs?: number): Promise<void>;
 /** The address of the browser itself, rather than of one page. Unique to that run of the browser. */
 export declare function browserSocketUrl(port: number, timeoutMs?: number): Promise<string>;
+/** Close one tab by id. */
+export declare function closeCdpTab(port: number, id: string, timeoutMs?: number): Promise<void>;
 export declare class CdpClient {
     private ws;
     private nextId;
+    /** Loader id of the document the last navigate() asked for. */
+    requestedLoaderId: string | undefined;
     private pending;
     /** Called for each event the browser sends; none come unless a command turned them on. */
     onEvent?: (method: string) => void;
@@ -54,7 +58,10 @@ export declare class CdpClient {
     /** Evaluate an expression that RETURNS A JSON STRING (see pagejs.ts). */
     evalJson(expression: string): Promise<unknown>;
     /** The main frame's id, and the loader id that changes with every new document. */
-    private mainFrame;
+    mainFrame(): Promise<{
+        id: string;
+        loaderId: string;
+    }>;
     /**
      * Evaluate a JSON-string expression in a fresh isolated world on the main
      * frame. The page's own scripts share the DOM but not the globals, so they
