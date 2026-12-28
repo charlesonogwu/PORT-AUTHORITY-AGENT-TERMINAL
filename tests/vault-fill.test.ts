@@ -166,6 +166,13 @@ test("a field given by selector may be read-only until it gets the focus", () =>
   assert.equal(pass._value, SECRET);
 });
 
+test("a password field that turns into a text field on focus gets nothing", () => {
+  const pass = new FakeInput({ id: "p", type: "password" });
+  pass.focus = () => { pass.getAttribute = () => "text"; };
+  for (const extra of [{}, { passwordSelector: "#p" }]) assert.equal(fill("https://amazon.com/", [pass], extra).code, "not_a_password_field");
+  assert.equal(pass._value, "");
+});
+
 test("a field given by selector must be visible, editable and of the right kind", () => {
   const hiddenPass = new FakeInput({ id: "p", type: "password", hidden: true });
   assert.deepEqual(fill("https://amazon.com/", [hiddenPass], { passwordSelector: "#p" }), { ok: false, code: "field_not_usable", field: "password" });

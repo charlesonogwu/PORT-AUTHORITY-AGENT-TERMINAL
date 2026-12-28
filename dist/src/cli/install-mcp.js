@@ -23,6 +23,7 @@ import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SKIP_CURRENT_FOLDER } from "../core/system-program.js";
 /**
  * Canonical MCP server name we register everywhere. This is what users see
  * in Claude Code's /mcp view, Claude Desktop's MCP server list, and in any
@@ -285,7 +286,7 @@ const defaultClaudeRunner = (claudeBin, args) => new Promise((resolve) => {
         shell: true,
         windowsHide: true,
         // cmd.exe would otherwise run a "claude" from the current folder first.
-        env: { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" },
+        env: { ...process.env, ...SKIP_CURRENT_FOLDER },
     });
     let stdout = "";
     let stderr = "";

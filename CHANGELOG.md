@@ -36,9 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Vault sign-in: a login saved for a host that rents out subdomains, such as
   `wordpress.com` or `myshopify.com`, is no longer typed into its customers'
   subdomains. A login saved for one of those subdomains works as before.
-- Windows: PowerShell, taskkill and netstat are started by full path. Given only a
-  name, Windows looks in the current folder first, so a project holding its own
-  `powershell.exe` could have run it and read the vault session key.
+- Windows: programs are never started from the current folder. Given only a name,
+  Windows looks there first, so a project holding its own `powershell.exe`,
+  `sonar.exe` or `node.exe` could have run it and read the vault session key.
 - Vault sign-in: logins set in Bitwarden to ask for the master password again need
   the user's yes each time, like those in "Ask first".
 - Vault sign-in: fields given by selector must be visible, editable inputs too.

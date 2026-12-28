@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { isWindows } from "./paths.js";
 import { runPowerShellQuery } from "./powershell-host.js";
-import { systemProgram } from "./system-program.js";
+import { systemProgram, windowsProgramOnPath } from "./system-program.js";
 function runCommand(cmd, args, opts = {}) {
     return new Promise((resolve, reject) => {
         const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, signal: opts.signal });
@@ -46,6 +46,12 @@ export function isAuthoritativeLsofResult(result) {
     return result.code === 0
         || (result.code === 1 && !result.stdout.trim() && !result.stderr.trim());
 }
+function runSonar(args, opts) {
+    const sonar = isWindows() ? windowsProgramOnPath("sonar.exe") : "sonar";
+    if (!sonar)
+        return Promise.reject(new Error("sonar isn't installed"));
+    return runCommand(sonar, args, opts);
+}
 /**
  * Detect whether the user has Sonar installed and on PATH.
  * We probe `sonar --help` rather than `--version` because some builds report a
@@ -53,7 +59,7 @@ export function isAuthoritativeLsofResult(result) {
  */
 export async function hasSonar() {
     try {
-        const res = await runCommand("sonar", ["--help"], { timeoutMs: 3000 });
+        const res = await runSonar(["--help"], { timeoutMs: 3000 });
         return res.code === 0 || res.stdout.length > 0;
     }
     catch {
@@ -116,7 +122,7 @@ function parseSonarOutput(stdout) {
     return out;
 }
 export async function scanWithSonar(opts = {}) {
-    const res = await runCommand("sonar", ["list", "-a", "--json"], { signal: opts.signal, timeoutMs: 8000 });
+    const res = await runSonar(["list", "-a", "--json"], { signal: opts.signal, timeoutMs: 8000 });
     if (res.code !== 0 && !res.stdout.trim()) {
         throw new Error(`sonar list failed (code ${res.code}): ${res.stderr.trim()}`);
     }

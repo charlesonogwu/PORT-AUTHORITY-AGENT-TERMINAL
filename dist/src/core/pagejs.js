@@ -167,16 +167,22 @@ export function loginFillExpr(input) {
       }
       const set = (el, v) => {
         el.focus();
+        // The page's own focus handler may have turned it into a readable field.
+        if (el === pw && typeOf(el) !== "password") return false;
         const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
         if (d && d.set) d.set.call(el, v); else el.value = v;
         el.dispatchEvent(new Event("input", { bubbles: true }));
         el.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
       };
       const username = ${lit(input.username)};
       const password = ${lit(input.password)};
       const filled = [];
       if (user && username) { set(user, username); filled.push("username"); }
-      if (pw && password) { set(pw, password); filled.push("password"); }
+      if (pw && password) {
+        if (!set(pw, password)) return { ok: false, code: "not_a_password_field" };
+        filled.push("password");
+      }
       if (filled.length === 0) return { ok: false, code: "no_login_fields" };
       return { ok: true, filled };
     })())`);

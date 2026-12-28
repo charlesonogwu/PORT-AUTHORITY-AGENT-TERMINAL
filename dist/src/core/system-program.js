@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { win32 } from "node:path";
 const FOLDERS = {
     "powershell.exe": ["System32", "WindowsPowerShell", "v1.0"],
@@ -12,4 +13,13 @@ const FOLDERS = {
 export function systemProgram(name, env = process.env) {
     const root = env.SystemRoot ?? env.windir ?? "";
     return win32.join(win32.isAbsolute(root) ? root : "C:\\Windows", ...FOLDERS[name], name);
+}
+/** Makes Windows, cmd.exe included, skip the current folder when it looks for a program. Programs started with it pass it on. */
+export const SKIP_CURRENT_FOLDER = { NoDefaultCurrentDirectoryInExePath: "1" };
+/** Full path of an optional program, from the PATH's absolute folders only. Undefined when it isn't installed. Windows only. */
+export function windowsProgramOnPath(name, pathEnv = process.env.PATH) {
+    return (pathEnv ?? "").split(win32.delimiter)
+        .filter((folder) => win32.isAbsolute(folder))
+        .map((folder) => win32.join(folder, name))
+        .find((file) => existsSync(file));
 }

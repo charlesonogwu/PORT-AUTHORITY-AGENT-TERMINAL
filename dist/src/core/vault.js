@@ -288,7 +288,7 @@ export async function signInFromVault(page, input) {
     if (rules.length === 0)
         throw new VaultError("no_site", `"${item.name}" has no website PortPilot can use; add one in Bitwarden (regex and "never" match settings are not used)`);
     if (needsConfirmation(item, await loadFolders(session)) && input.userConfirmed !== true) {
-        throw new VaultError("needs_confirmation", `"${item.name}" is in the Ask first folder; ask the user, then retry with userConfirmed`);
+        throw new VaultError("needs_confirmation", `"${item.name}" needs the user's yes (it is in the Ask first folder, or asks for the master password again); ask the user, then retry with userConfirmed`);
     }
     const tab = pickTab(await page.tabs(), input.tab);
     if (!urlAllowed(tab.url, rules)) {
