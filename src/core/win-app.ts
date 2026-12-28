@@ -1,9 +1,13 @@
 import { spawn } from "node:child_process";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CdpClient, browserSocketUrl, listCdpPages } from "./cdp.js";
 import type { ChromeLaunchMode } from "./chrome.js";
 import { type Lane, laneBrowser } from "./lane.js";
+import { withLock } from "./lockfile.js";
 import { openQuietWindow } from "./mac-app.js";
+import { portpilotHome } from "./paths.js";
+import { systemProgram } from "./system-program.js";
 
 /**
  * Keeps agent browsers out of the user's way on Windows.
@@ -21,25 +25,39 @@ const HELPER_FILE = fileURLToPath(new URL(
   import.meta.url.endsWith(".ts") ? "../../scripts/window-quiet.ps1" : "../../../scripts/window-quiet.ps1",
   import.meta.url,
 ));
-const HELPER_START_MS = 3_000;
+const HELPER_START_MS = 10_000;
+/** The helper gives up on a window after 10 s. */
+const HELPER_TOTAL_MS = 25_000;
 
 /**
  * Run the helper. Resolves once it is watching for the window ("list" doesn't
- * watch: once it is done). Without PowerShell the window is just left as it is.
+ * watch: once it is done), with a way to wait until it has handled it. Without
+ * PowerShell the window is just left as it is.
  */
-async function runHelper(action: "behind" | "unlist" | "list", pid: number): Promise<void> {
-  const helper = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", HELPER_FILE, "-Action", action, "-ProcessId", String(Math.trunc(pid))], {
+async function runHelper(action: "behind" | "unlist" | "list", pid: number): Promise<{ handled: () => Promise<void> }> {
+  const helper = spawn(systemProgram("powershell.exe"), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", HELPER_FILE, "-Action", action, "-ProcessId", String(Math.trunc(pid))], {
     stdio: ["ignore", "pipe", "ignore"],
     windowsHide: true,
   });
   helper.unref();
+  const finished = new Promise<void>((resolve) => {
+    helper.once("error", () => resolve());
+    helper.once("exit", () => resolve());
+  });
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, HELPER_START_MS);
     const done = (): void => { clearTimeout(timer); resolve(); };
     helper.stdout.once("data", done);
-    helper.once("error", done);
-    helper.once("exit", done);
+    void finished.then(done);
   });
+  return {
+    handled: async () => {
+      let timer: NodeJS.Timeout | undefined;
+      // This timer also keeps a CLI process alive while it waits.
+      await Promise.race([finished, new Promise<void>((resolve) => { timer = setTimeout(resolve, HELPER_TOTAL_MS); })]);
+      clearTimeout(timer);
+    },
+  };
 }
 
 /** Open a browser's first window: behind the user's, or (mode "background") off-screen and off the taskbar. */
@@ -67,8 +85,15 @@ export async function openPageWindow(port: number, pid: number | undefined): Pro
   } finally {
     client.close();
   }
-  if (pid !== undefined) await runHelper(parked ? "unlist" : "behind", pid);
-  return openQuietWindow(port, "about:blank", parked ? { left: -32_000, top: -32_000, width: 1280, height: 1000 } : {});
+  const place = parked ? { left: -32_000, top: -32_000, width: 1280, height: 1000 } : {};
+  if (pid === undefined) return openQuietWindow(port, "about:blank", place);
+  // The helper takes the next new window, so agents opening pages at the same time take turns.
+  return withLock(join(portpilotHome(), `window-${port}.lock`), async () => {
+    const { handled } = await runHelper(parked ? "unlist" : "behind", pid);
+    const id = await openQuietWindow(port, "about:blank", place);
+    await handled();
+    return id;
+  }, { staleMs: HELPER_START_MS + HELPER_TOTAL_MS, timeoutMs: 120_000 });
 }
 
 /** Give a running Chrome or Edge a window if it has none, for the moment between its last window closing and it quitting. */
@@ -88,7 +113,7 @@ function isParked(bounds: WindowBounds): boolean {
   return bounds.windowState !== "minimized" && (bounds.left ?? 0) <= PARKED;
 }
 
-/** Put a browser's off-screen (mode "background") windows on the desktop and the taskbar. Does nothing to ones that are there already. */
+/** Put a browser's off-screen (mode "background") windows on the desktop and the taskbar. Leaves the place of ones that are there already. */
 export async function bringOnScreen(port: number, pid: number): Promise<void> {
   const pages = await listCdpPages(port);
   const client = await CdpClient.connect(await browserSocketUrl(port));
@@ -103,5 +128,5 @@ export async function bringOnScreen(port: number, pid: number): Promise<void> {
   } finally {
     client.close();
   }
-  if (moved > 0) await runHelper("list", pid);
+  await runHelper("list", pid); // also for one the dashboard moved
 }

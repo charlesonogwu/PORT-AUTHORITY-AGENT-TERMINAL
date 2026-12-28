@@ -404,7 +404,7 @@ export async function signInFromVault(page: FillTarget, input: SignInInput): Pro
       site_mismatch: `the page moved to ${result?.site ?? "another site"} before typing; nothing was filled`,
       no_login_fields: "no visible username or password field on this page; pass usernameSelector/passwordSelector if the form is unusual",
       selector_not_found: `the ${result?.field ?? "given"} selector matched nothing`,
-      not_a_password_field: "passwordSelector must point at an <input type=\"password\">",
+      not_a_password_field: "the password field isn't an <input type=\"password\">, or stopped being one when it got the focus",
       field_not_usable: `the ${result?.field ?? "given"} selector must point at a visible, editable text field`,
       ambiguous_username_field: "more than one field could be the username; pass usernameSelector",
     };

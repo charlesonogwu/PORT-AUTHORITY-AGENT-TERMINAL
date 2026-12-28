@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same way, because Chrome takes the keyboard for a new tab. They still quit when their last window
   closes. `show_browser` (`portpilot page show`) works on Windows too, and brings
   an off-screen browser onto the desktop and taskbar first. Firefox on Windows is unchanged.
+- Windows dashboard: Show and Unhide bring back all windows of a browser, not only its main one.
 - macOS: agent browsers no longer come to the front, switch the Space or take
   the keyboard. Chrome activates itself when it starts with a window, so
   PortPilot now starts it without one and opens the window in the background;

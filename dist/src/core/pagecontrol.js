@@ -327,12 +327,13 @@ async function showWindowsBrowser(lane, tabRef) {
     const tab = tabRef ? pickTab(pages, tabRef) : pages[0];
     if (tab) {
         await bringOnScreen(port, verdict.observation.pid);
-        if (pages.length > 1)
-            await activateCdpTab(port, tab.id); // each page may have its own window
     }
     const shown = await focusChromeWindow(verdict.observation.pid);
     if (!shown.ok && shown.error)
         throw new PageControlError(shown.error);
+    // Each page may have its own window. Windows lets Chrome raise one only while Chrome is in front.
+    if (tab && pages.length > 1)
+        await activateCdpTab(port, tab.id);
     return shown.ok;
 }
 /** Bring a lane's browser to the front on macOS. */

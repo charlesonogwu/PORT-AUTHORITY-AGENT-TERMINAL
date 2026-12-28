@@ -13,5 +13,5 @@ export declare function openFirstWindow(port: number, url: string, launched: {
 export declare function openPageWindow(port: number, pid: number | undefined): Promise<string>;
 /** Give a running Chrome or Edge a window if it has none, for the moment between its last window closing and it quitting. */
 export declare function ensureWindowsWindow(lane: Lane, url?: string): Promise<boolean>;
-/** Put a browser's off-screen (mode "background") windows on the desktop and the taskbar. Does nothing to ones that are there already. */
+/** Put a browser's off-screen (mode "background") windows on the desktop and the taskbar. Leaves the place of ones that are there already. */
 export declare function bringOnScreen(port: number, pid: number): Promise<void>;
