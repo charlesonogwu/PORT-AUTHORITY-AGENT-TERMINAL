@@ -148,7 +148,7 @@ export function resolveChromeMode(perCall, configMode, envMode = process.env.POR
 }
 /** The extra Chrome flags implied by a launch mode. */
 export function modeLaunchArgs(mode, platform = process.platform) {
-    if (platform === "darwin" && mode !== "headless") {
+    if ((platform === "darwin" && mode !== "headless") || (platform === "win32" && mode === "visible")) {
         // Pages must keep running while their window is covered or in another Space.
         return ["--disable-backgrounding-occluded-windows"];
     }
@@ -349,8 +349,17 @@ export function quietMacPlan(plan, opts) {
     const bundle = macAppBundle(plan.binary);
     if ((opts.platform ?? process.platform) !== "darwin" || opts.mode === "headless" || !bundle)
         return undefined;
+    return { bundle, ...withoutWindow(plan, opts) };
+}
+function withoutWindow(plan, opts) {
     const args = opts.initialUrl ? plan.args.slice(0, -1) : plan.args;
-    return { bundle, args: [...args, "--no-startup-window"], windowUrl: opts.initialUrl || "chrome://newtab/" };
+    return { args: [...args, "--no-startup-window"], windowUrl: opts.initialUrl || "chrome://newtab/" };
+}
+/** The Windows start that doesn't take the keyboard: the usual one, with no window yet (see win-app.ts). */
+export function quietWindowsPlan(plan, opts) {
+    if ((opts.platform ?? process.platform) !== "win32" || plan.args.some((arg) => arg.startsWith("--headless")))
+        return undefined;
+    return withoutWindow(plan, opts);
 }
 /**
  * Launch Chrome for the lane. Caller must ensure `evaluateChromeAttach`
@@ -358,25 +367,28 @@ export function quietMacPlan(plan, opts) {
  * have already decided to attach to a `safe-attach` instance instead.
  *
  * Hybrid background strategy: we spawn Chrome directly (so the returned pid is
- * the real Chrome pid the dashboard + kill button can use) and rely on the
- * off-screen `--window-position` flags plus Windows' foreground lock to keep
- * the window invisible and non-activating. No `cmd /c start /min` shim — that
- * would hand us the shim's short-lived pid instead of Chrome's.
+ * the real Chrome pid the dashboard + kill button can use), without a window
+ * where the platform has a quiet start, and the caller opens `windowUrl` once
+ * the port answers. The off-screen `--window-position` flags still place the
+ * window of a background browser. No `cmd /c start /min` shim — that would
+ * hand us the shim's short-lived pid instead of Chrome's.
  */
 export async function launchChromeForLane(lane, opts = {}) {
     const mode = opts.mode ?? DEFAULT_CHROME_MODE;
     const plan = buildLaunchPlan(lane, opts);
     await mkdir(plan.profileDir, { recursive: true });
-    const quiet = quietMacPlan(plan, opts);
+    const mac = quietMacPlan(plan, opts);
+    const quiet = mac ?? quietWindowsPlan(plan, opts);
     if (opts.dryRun) {
         return { binary: plan.binary, args: quiet?.args ?? plan.args, spawned: false, mode, ...(quiet ? { windowUrl: quiet.windowUrl } : {}) };
     }
-    if (quiet) {
-        await startMacAppQuietly(quiet.bundle, quiet.args);
-        return { binary: plan.binary, args: quiet.args, spawned: true, mode, windowUrl: quiet.windowUrl };
+    if (mac) {
+        await startMacAppQuietly(mac.bundle, mac.args);
+        return { binary: plan.binary, args: mac.args, spawned: true, mode, windowUrl: mac.windowUrl };
     }
+    const args = quiet?.args ?? plan.args;
     const detached = opts.detached !== false;
-    const child = spawn(plan.binary, plan.args, {
+    const child = spawn(plan.binary, args, {
         detached,
         stdio: "ignore",
         // For non-visible modes there is never a console we want, so hide it.
@@ -387,6 +399,6 @@ export async function launchChromeForLane(lane, opts = {}) {
     });
     if (detached)
         child.unref();
-    return { pid: child.pid, binary: plan.binary, args: plan.args, spawned: true, mode };
+    return { pid: child.pid, binary: plan.binary, args, spawned: true, mode, ...(quiet ? { windowUrl: quiet.windowUrl } : {}) };
 }
 void isWindows; // satisfy isolatedModules for unused exports

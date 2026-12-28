@@ -9,7 +9,7 @@ import { assertModeSupported, browserLabel, describePortHolder, launchBrowserFor
 import { loadConfig } from "../core/config.js";
 import { portpilotHome, profilesDir } from "../core/paths.js";
 import { isStale, laneBrowser, normalizeCwd } from "../core/lane.js";
-import { PageControlError, openPageController, showMacBrowser, tidyMacTabs } from "../core/pagecontrol.js";
+import { PageControlError, openPageController, showBrowser, tidyMacTabs } from "../core/pagecontrol.js";
 import { createSupervisorClient } from "../supervisor/client.js";
 import { launchPersistentBrowser } from "../supervisor/routing.js";
 import { rememberSavedLogin, findSavedLogins } from "../core/saved-logins.js";
@@ -68,8 +68,8 @@ export function buildMcpServer() {
             "and never steals focus — best for non-interactive CDP automation that only reads/clicks. " +
             "mode='headless' opens no window at all (lower footprint, but many sites like eBay block it). " +
             "mode='visible' (default) shows the window for manual steps (login, captcha). " +
-            "ON macOS every window opens behind the user's and never takes the screen or keyboard: call show_browser when the user has to do " +
-            "something in it. mode='background' there is a normal window behind theirs, not an off-screen one. " +
+            "ON macOS and Windows every window opens behind the user's and never takes the screen or keyboard: call show_browser when the user has to do " +
+            "something in it. On macOS mode='background' is a normal window behind theirs, not an off-screen one. " +
             "BACKGROUND CONTRACT: when a lane is in background mode, your CDP client must NOT call " +
             "Page.bringToFront() and must NOT call Browser.setWindowBounds with on-screen coordinates — both " +
             "re-raise the window onto the user's desktop and defeat the off-screen placement.",
@@ -184,8 +184,8 @@ export function buildMcpServer() {
         });
     });
     server.registerTool("show_browser", {
-        title: "Bring a lane's browser to the front (macOS)",
-        description: "Put one lane's browser in front of the user, on purpose. On macOS PortPilot browsers open and work behind the user's windows. " +
+        title: "Bring a lane's browser to the front (macOS, Windows)",
+        description: "Put one lane's browser in front of the user, on purpose. On macOS and Windows PortPilot browsers open and work behind the user's windows, or off-screen. " +
             "Call this ONLY when the user must do something in the browser themselves (sign in, solve a captcha, approve) or asked to see it: " +
             "it takes over their screen and keyboard, even from a full-screen app. Never call it just to work on a page.",
         inputSchema: {
@@ -200,8 +200,8 @@ export function buildMcpServer() {
         if (!selected.lane)
             return jsonResult({ ok: false, error: selected.error });
         try {
-            const shown = await showMacBrowser(selected.lane, args.tab);
-            return jsonResult({ ok: shown, shown, ...(shown ? {} : { error: "macOS did not bring the browser to the front; it may be headless, or ask the user to click its Dock icon" }) });
+            const shown = await showBrowser(selected.lane, args.tab);
+            return jsonResult({ ok: shown, shown, ...(shown ? {} : { error: "the browser did not come to the front; it may be headless, or ask the user to click its Dock or taskbar icon" }) });
         }
         catch (error) {
             return jsonResult({ ok: false, error: error instanceof Error ? error.message : String(error) });
@@ -600,6 +600,7 @@ export function buildMcpServer() {
             "~100-200 MB, while every extra lane is a WHOLE separate browser (~0.5-1.5 GB of RAM). Drive each tab independently via the " +
             "'tab' argument of the other page_* tools — on chrome/edge the returned tab id stays valid across calls; on firefox BiDi ids " +
             "are per-call, so address tabs by 0-based index ('1') or a url/title substring instead. Works on all lane browsers. " +
+            "On Windows the tab opens as its own window behind the user's, so it doesn't take their keyboard. " +
             "Close each tab with page_closetab once you no longer need it.",
         inputSchema: {
             laneId: pageToolTarget.laneId,

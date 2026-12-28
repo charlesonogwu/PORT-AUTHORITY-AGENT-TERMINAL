@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { HARDENING_ARGS, buildLaunchPlan, macOsChromeCandidates, quietMacPlan, type LaunchChromeOptions } from "../src/core/chrome.js";
+import { HARDENING_ARGS, buildLaunchPlan, macOsChromeCandidates, quietMacPlan, quietWindowsPlan, type LaunchChromeOptions } from "../src/core/chrome.js";
 import { frontmostMacPid, macAppBundle } from "../src/core/mac-app.js";
 import { nowIso, type Lane } from "../src/core/lane.js";
 
@@ -19,17 +19,15 @@ const lane: Lane = {
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const URL = "https://example.com/";
 
-test("Windows and Linux launch arguments are exactly what they were", () => {
+test("Linux launch arguments are exactly what they were", () => {
   const base = ["--remote-debugging-port=9400", "--user-data-dir=/pp/profiles/q", "--no-first-run", "--no-default-browser-check", ...HARDENING_ARGS];
   const extra = { visible: [], background: ["--window-position=-32000,-32000", "--window-size=1280,1000"], headless: ["--headless=new"] };
-  for (const platform of ["win32", "linux"] as const) {
-    for (const mode of ["visible", "background", "headless"] as const) {
-      const opts: LaunchChromeOptions = { platform, mode, binaryPath: "chrome", initialUrl: URL };
-      const plan = buildLaunchPlan(lane, opts);
-      assert.deepEqual(plan.args, [...base, ...extra[mode], URL]);
-      assert.equal(quietMacPlan(plan, opts), undefined);
-      assert.equal(quietMacPlan({ ...plan, binary: CHROME }, opts), undefined);
-    }
+  for (const mode of ["visible", "background", "headless"] as const) {
+    const opts: LaunchChromeOptions = { platform: "linux", mode, binaryPath: "chrome", initialUrl: URL };
+    const plan = buildLaunchPlan(lane, opts);
+    assert.deepEqual(plan.args, [...base, ...extra[mode], URL]);
+    assert.equal(quietMacPlan({ ...plan, binary: CHROME }, opts), undefined);
+    assert.equal(quietWindowsPlan(plan, opts), undefined);
   }
 });
 

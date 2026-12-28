@@ -100,6 +100,22 @@ mod tests {
         );
     }
 
+
+    /// Needs a throwaway browser: set PAAT_TEST_PID to its pid. Run it with
+    /// PAAT_TEST_HIDE=1, open a page with page_newtab, then run it without: every
+    /// window must be on-screen with a taskbar button. Takes the keyboard.
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore]
+    fn unhide_brings_back_every_window() {
+        let pid = std::env::var("PAAT_TEST_PID").unwrap().parse().unwrap();
+        let result = if std::env::var("PAAT_TEST_HIDE").is_ok() {
+            super::windows_hide(pid)
+        } else {
+            super::windows_unhide(pid, 1, 100, 100, 1300, 900)
+        };
+        assert_eq!(result["ok"], true, "{result}");
+    }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -233,9 +249,10 @@ mod win_focus {
     use super::{browser_window_rank, WindowCandidate};
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, TRUE};
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, EnumWindows, GetClassNameW, GetWindowRect, GetWindowTextW,
-        GetWindowThreadProcessId, SetForegroundWindow, SetWindowPos, ShowWindow,
-        SWP_NOZORDER, SW_RESTORE,
+        BringWindowToTop, EnumWindows, GetClassNameW, GetWindowLongPtrW, GetWindowRect,
+        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
+        SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, SWP_NOACTIVATE, SWP_NOSIZE,
+        SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOWNA, WS_EX_TOOLWINDOW,
     };
 
     struct FoundWindow {
@@ -276,7 +293,43 @@ mod win_focus {
         TRUE
     }
 
+    /// Bring back every window of a browser that sits off-screen, and its taskbar
+    /// button, without activating any. An agent's pages each have their own
+    /// window, and Hide parks them all. Minimized windows are left alone: Windows
+    /// keeps those around -32000 too.
+    pub fn bring_back_parked(pid: u32) -> Result<(), String> {
+        let mut moved = 0;
+        for window in browser_windows(pid)? {
+            unsafe {
+                let hwnd = window.hwnd;
+                let mut rect = RECT::default();
+                if browser_window_rank(&window.candidate).is_none()
+                    || !IsWindowVisible(hwnd).as_bool()
+                    || IsIconic(hwnd).as_bool()
+                    || GetWindowRect(hwnd, &mut rect).is_err()
+                    || rect.left > -30000
+                {
+                    continue;
+                }
+                let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let tool_window = WS_EX_TOOLWINDOW.0 as isize;
+                if style & tool_window != 0 {
+                    // Windows updates the taskbar when the window is shown again.
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !tool_window);
+                    let _ = ShowWindow(hwnd, SW_SHOWNA);
+                }
+                let place = 80 + 30 * (moved % 10);
+                moved += 1;
+                let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+                let _ = SetWindowPos(hwnd, HWND::default(), place, place, 0, 0, flags);
+            }
+        }
+        Ok(())
+    }
+
     pub fn focus_browser_window(pid: u32) -> Result<(), String> {
+        bring_back_parked(pid)?;
         unsafe {
             let target = find_browser_window(pid)?;
 
@@ -299,35 +352,39 @@ mod win_focus {
         }
     }
 
+    fn browser_windows(pid: u32) -> Result<Vec<FoundWindow>, String> {
+        let mut ctx = Collected {
+            target_pid: pid,
+            windows: Vec::new(),
+        };
+        unsafe { EnumWindows(Some(enum_proc), LPARAM(&mut ctx as *mut _ as isize)) }
+            .map_err(|e| format!("could not enumerate browser windows: {e}"))?;
+        Ok(ctx.windows)
+    }
+
     fn find_browser_window(pid: u32) -> Result<HWND, String> {
-        unsafe {
-            let mut ctx = Collected {
-                target_pid: pid,
-                windows: Vec::new(),
-            };
-            EnumWindows(Some(enum_proc), LPARAM(&mut ctx as *mut _ as isize))
-                .map_err(|e| format!("could not enumerate browser windows: {e}"))?;
-            let found = ctx
-                .windows
-                .iter()
-                .map(|window| format!(
-                    "{} {:?} {}x{}",
-                    window.candidate.class_name,
-                    window.candidate.title,
-                    window.candidate.width,
-                    window.candidate.height
-                ))
-                .collect::<Vec<_>>()
-                .join(", ");
-            ctx.windows
-                .into_iter()
-                .filter_map(|found| browser_window_rank(&found.candidate).map(|rank| (rank, found)))
-                .max_by_key(|(rank, _)| *rank)
-                .map(|(_, found)| found.hwnd)
-                .ok_or_else(|| format!(
-                    "PID {pid} has no Chrome browser window (headless browsers have none; found: {found})"
-                ))
-        }
+        let windows = browser_windows(pid)?;
+        let found = windows
+            .iter()
+            .map(|window| format!(
+                "{} {:?} {}x{}",
+                window.candidate.class_name,
+                window.candidate.title,
+                window.candidate.width,
+                window.candidate.height
+            ))
+            .collect::<Vec<_>>()
+            .join(", ");
+        windows
+            .into_iter()
+            .filter_map(|found| browser_window_rank(&found.candidate).map(|rank| (rank, found)))
+            // Of equals, the topmost: the one used last.
+            .rev()
+            .max_by_key(|(rank, _)| *rank)
+            .map(|(_, found)| found.hwnd)
+            .ok_or_else(|| format!(
+                "PID {pid} has no Chrome browser window (headless browsers have none; found: {found})"
+            ))
     }
 }
 
@@ -457,7 +514,9 @@ try {
         .replace("__RIGHT__", &right.to_string())
         .replace("__BOTTOM__", &bottom.to_string());
 
-    match run_powershell(&script) {
+    // Parked windows first: the script moves one on-screen, and it would then be
+    // skipped with its taskbar button still missing.
+    match win_focus::bring_back_parked(pid).and_then(|_| run_powershell(&script)) {
         Ok(_) => json!({ "ok": true, "pid": pid }),
         Err(e) => json!({ "ok": false, "pid": pid, "error": e }),
     }

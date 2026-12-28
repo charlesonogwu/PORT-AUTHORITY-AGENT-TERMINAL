@@ -183,7 +183,8 @@ test("normalizeChromeMode accepts the three modes case-insensitively, rejects ju
 });
 
 test("modeLaunchArgs maps each mode to the right Chrome flags", () => {
-  assert.deepEqual(modeLaunchArgs("visible", "win32"), []);
+  assert.deepEqual(modeLaunchArgs("visible", "win32"), ["--disable-backgrounding-occluded-windows"]);
+  assert.deepEqual(modeLaunchArgs("visible", "linux"), []);
   assert.deepEqual(modeLaunchArgs("headless"), ["--headless=new"]);
   assert.deepEqual(modeLaunchArgs("background", "win32"), [...OFFSCREEN_WINDOW_ARGS]);
   // off-screen flags must actually push the window off the desktop

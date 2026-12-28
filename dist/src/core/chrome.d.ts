@@ -217,15 +217,21 @@ export declare function quietMacPlan(plan: LaunchPlan, opts: LaunchChromeOptions
     args: string[];
     windowUrl: string;
 } | undefined;
+/** The Windows start that doesn't take the keyboard: the usual one, with no window yet (see win-app.ts). */
+export declare function quietWindowsPlan(plan: LaunchPlan, opts: LaunchChromeOptions): {
+    args: string[];
+    windowUrl: string;
+} | undefined;
 /**
  * Launch Chrome for the lane. Caller must ensure `evaluateChromeAttach`
  * returned `safe-free` first. We do not enforce that here because callers may
  * have already decided to attach to a `safe-attach` instance instead.
  *
  * Hybrid background strategy: we spawn Chrome directly (so the returned pid is
- * the real Chrome pid the dashboard + kill button can use) and rely on the
- * off-screen `--window-position` flags plus Windows' foreground lock to keep
- * the window invisible and non-activating. No `cmd /c start /min` shim — that
- * would hand us the shim's short-lived pid instead of Chrome's.
+ * the real Chrome pid the dashboard + kill button can use), without a window
+ * where the platform has a quiet start, and the caller opens `windowUrl` once
+ * the port answers. The off-screen `--window-position` flags still place the
+ * window of a background browser. No `cmd /c start /min` shim — that would
+ * hand us the shim's short-lived pid instead of Chrome's.
  */
 export declare function launchChromeForLane(lane: Lane, opts?: LaunchChromeOptions): Promise<LaunchResult>;

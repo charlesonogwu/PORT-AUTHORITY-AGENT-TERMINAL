@@ -16,6 +16,10 @@ export class LockError extends Error {
 async function ensureDir(file) {
     await mkdir(dirname(file), { recursive: true });
 }
+/** Windows answers EPERM while the previous holder's file is still being deleted. */
+function isBeingDeleted(err) {
+    return process.platform === "win32" && err.code === "EPERM";
+}
 async function tryAcquireOnce(lockPath) {
     try {
         const fh = await open(lockPath, "wx");
@@ -25,7 +29,7 @@ async function tryAcquireOnce(lockPath) {
         return true;
     }
     catch (err) {
-        if (err.code === "EEXIST")
+        if (err.code === "EEXIST" || isBeingDeleted(err))
             return false;
         throw err;
     }
@@ -47,7 +51,7 @@ async function reclaimIfStale(lockPath, staleMs) {
         }
     }
     catch (err) {
-        if (err.code === "ENOENT")
+        if (err.code === "ENOENT" || isBeingDeleted(err))
             return false;
         throw err;
     }

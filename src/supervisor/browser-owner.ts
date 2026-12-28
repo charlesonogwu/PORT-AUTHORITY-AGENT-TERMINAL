@@ -16,7 +16,9 @@ export interface BrowserOwnerDependencies {
   check(lane: Lane, signal?: AbortSignal): Promise<ChromeAttachVerdict>;
   launch(lane: Lane, request: SupervisorLaunchRequest): Promise<LaunchResult>;
   /** Open the first window of a browser that was started without one. */
-  openWindow?(lane: Lane, url: string): Promise<void>;
+  openWindow?(lane: Lane, url: string, launched: { pid?: number; mode: LaunchResult["mode"] }): Promise<void>;
+  /** Called for a browser that was started without a window, once it has one or failed to get it. */
+  afterWindow?(lane: Lane): void;
   /** Give a running browser a window if it has none. True if it opened one. */
   ensureWindow?(lane: Lane, url?: string): Promise<boolean>;
   persist(lane: Lane): Promise<void>;
@@ -171,7 +173,13 @@ export function createBrowserOwner(deps: BrowserOwnerDependencies): SupervisorHa
           }
           const pid = verifiedPid ?? result.pid;
           spawnedPid = pid;
-          if (result.windowUrl !== undefined) await deps.openWindow?.(lane, result.windowUrl);
+          if (result.windowUrl !== undefined) {
+            try {
+              await deps.openWindow?.(lane, result.windowUrl, { ...(pid !== undefined ? { pid } : {}), mode: result.mode });
+            } finally {
+              deps.afterWindow?.(lane);
+            }
+          }
           await deps.persist(withIdentity(lane, {
             supervisorId: deps.supervisorId,
             state: "active",

@@ -137,8 +137,14 @@ export function createBrowserOwner(deps) {
                     }
                     const pid = verifiedPid ?? result.pid;
                     spawnedPid = pid;
-                    if (result.windowUrl !== undefined)
-                        await deps.openWindow?.(lane, result.windowUrl);
+                    if (result.windowUrl !== undefined) {
+                        try {
+                            await deps.openWindow?.(lane, result.windowUrl, { ...(pid !== undefined ? { pid } : {}), mode: result.mode });
+                        }
+                        finally {
+                            deps.afterWindow?.(lane);
+                        }
+                    }
                     await deps.persist(withIdentity(lane, {
                         supervisorId: deps.supervisorId,
                         state: "active",

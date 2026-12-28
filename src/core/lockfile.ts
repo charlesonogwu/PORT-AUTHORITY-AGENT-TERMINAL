@@ -33,6 +33,11 @@ async function ensureDir(file: string): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
 }
 
+/** Windows answers EPERM while the previous holder's file is still being deleted. */
+function isBeingDeleted(err: unknown): boolean {
+  return process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM";
+}
+
 async function tryAcquireOnce(lockPath: string): Promise<boolean> {
   try {
     const fh = await open(lockPath, "wx");
@@ -41,7 +46,7 @@ async function tryAcquireOnce(lockPath: string): Promise<boolean> {
     await fh.close();
     return true;
   } catch (err: unknown) {
-    if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+    if ((err as NodeJS.ErrnoException).code === "EEXIST" || isBeingDeleted(err)) return false;
     throw err;
   }
 }
@@ -61,7 +66,7 @@ async function reclaimIfStale(lockPath: string, staleMs: number): Promise<boolea
       return true;
     }
   } catch (err: unknown) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    if ((err as NodeJS.ErrnoException).code === "ENOENT" || isBeingDeleted(err)) return false;
     throw err;
   }
   return false;

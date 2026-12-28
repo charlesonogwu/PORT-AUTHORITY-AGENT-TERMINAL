@@ -77,6 +77,15 @@ export async function activateCdpTab(port: number, id: string, timeoutMs = 5_000
   if (!res.ok) throw new CdpError(`CDP /json/activate failed: HTTP ${res.status}`);
 }
 
+/** The address of the browser itself, rather than of one page. Unique to that run of the browser. */
+export async function browserSocketUrl(port: number, timeoutMs = 5_000): Promise<string> {
+  const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(timeoutMs) })
+    .catch(() => { throw new CdpError(`could not reach CDP on http://127.0.0.1:${port} — is the lane's browser running?`); });
+  const { webSocketDebuggerUrl } = (await res.json()) as { webSocketDebuggerUrl?: string };
+  if (!webSocketDebuggerUrl) throw new CdpError("the browser did not report a DevTools address");
+  return webSocketDebuggerUrl;
+}
+
 /** Close one tab by id. */
 export async function closeCdpTab(port: number, id: string, timeoutMs = 5_000): Promise<void> {
   const res = await fetch(`http://127.0.0.1:${port}/json/close/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(timeoutMs) })
@@ -86,6 +95,7 @@ export async function closeCdpTab(port: number, id: string, timeoutMs = 5_000): 
 
 interface CdpResponse {
   id?: number;
+  method?: string;
   result?: Record<string, unknown>;
   error?: { code?: number; message?: string };
 }
@@ -96,6 +106,10 @@ export class CdpClient {
   /** Loader id of the document the last navigate() asked for. */
   requestedLoaderId: string | undefined;
   private pending = new Map<number, { resolve: (r: CdpResponse) => void; reject: (e: Error) => void }>();
+  /** Called for each event the browser sends; none come unless a command turned them on. */
+  onEvent?: (method: string) => void;
+  /** Resolves when the connection ends, from either side. */
+  readonly closed: Promise<void>;
 
   private constructor(ws: WebSocket) {
     this.ws = ws;
@@ -109,9 +123,16 @@ export class CdpClient {
       if (typeof msg.id === "number" && this.pending.has(msg.id)) {
         this.pending.get(msg.id)!.resolve(msg);
         this.pending.delete(msg.id);
+      } else if (typeof msg.method === "string") {
+        this.onEvent?.(msg.method);
       }
     };
-    ws.onclose = () => this.rejectAll(new CdpError("CDP connection closed"));
+    this.closed = new Promise((resolve) => {
+      ws.onclose = () => {
+        this.rejectAll(new CdpError("CDP connection closed"));
+        resolve();
+      };
+    });
     ws.onerror = () => this.rejectAll(new CdpError("CDP connection error"));
   }
 

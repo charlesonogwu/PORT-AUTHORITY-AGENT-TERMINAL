@@ -8,7 +8,7 @@ import { AmbiguousLaneError, DEFAULT_PRUNE_AGE_MS, filterLanes, findLane, listLa
 import { scanPorts, hasSonar } from "../core/scanner.js";
 import { evaluateChromeAttach, isSafeInitialUrl, launchChromeForLane, resolveChromeMode } from "../core/chrome.js";
 import { assertModeSupported, browserLabel, launchBrowserForLane, normalizeBrowserKind } from "../core/browsers.js";
-import { openPageController, showMacBrowser, tidyMacTabs } from "../core/pagecontrol.js";
+import { openPageController, showBrowser, tidyMacTabs } from "../core/pagecontrol.js";
 import { portpilotHome, profilesDir, registryPath } from "../core/paths.js";
 import { deleteProfileDir, forgetProfile, listProfiles, selectPruneCandidates, type ProfilePruneOptions } from "../core/profiles.js";
 import { configForMachine, configPath, loadConfig, saveConfig, recommendForMachine } from "../core/config.js";
@@ -487,9 +487,9 @@ async function cmdPage(ctx: CliContext): Promise<void> {
   const tab = flagString(ctx.args, "tab");
   const lane = await selectedLane(ctx);
   if (sub === "show") {
-    const shown = await showMacBrowser(lane!, tab).catch((err: Error) => fail(ctx, err.message, 3));
+    const shown = await showBrowser(lane!, tab).catch((err: Error) => fail(ctx, err.message, 3));
     if (ctx.json) emit(ctx, { ok: shown, shown });
-    else ctx.stdout.write(shown ? "Brought the browser to the front.\n" : "macOS did not bring the browser to the front.\n");
+    else ctx.stdout.write(shown ? "Brought the browser to the front.\n" : "The browser did not come to the front.\n");
     return;
   }
   let page;

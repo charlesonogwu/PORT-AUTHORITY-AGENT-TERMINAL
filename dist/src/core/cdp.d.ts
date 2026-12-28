@@ -28,6 +28,8 @@ export declare function listCdpPages(port: number, timeoutMs?: number): Promise<
 export declare function createCdpTab(port: number, timeoutMs?: number): Promise<CdpTarget>;
 /** Make a tab the one showing in its window. */
 export declare function activateCdpTab(port: number, id: string, timeoutMs?: number): Promise<void>;
+/** The address of the browser itself, rather than of one page. Unique to that run of the browser. */
+export declare function browserSocketUrl(port: number, timeoutMs?: number): Promise<string>;
 /** Close one tab by id. */
 export declare function closeCdpTab(port: number, id: string, timeoutMs?: number): Promise<void>;
 export declare class CdpClient {
@@ -36,6 +38,10 @@ export declare class CdpClient {
     /** Loader id of the document the last navigate() asked for. */
     requestedLoaderId: string | undefined;
     private pending;
+    /** Called for each event the browser sends; none come unless a command turned them on. */
+    onEvent?: (method: string) => void;
+    /** Resolves when the connection ends, from either side. */
+    readonly closed: Promise<void>;
     private constructor();
     private rejectAll;
     /** Attach to one page target's websocket. */
