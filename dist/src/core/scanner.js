@@ -195,82 +195,74 @@ async function lookupWindowsProcesses(pids, signal, powershell) {
     }
     return { byPid };
 }
-async function scanWindowsNative(opts) {
-    // Get-NetTCPConnection is the modern API; fall back to netstat if missing.
-    let stdout = "";
-    let primaryAvailable = false;
-    try {
-        const res = await runPowerShell("ports", { signal: opts.signal, timeoutMs: 8000, powershell: opts.powershell });
-        if (res.code === 0) {
-            primaryAvailable = true;
-            stdout = res.stdout;
-        }
-    }
-    catch {
-        opts.signal?.throwIfAborted();
-        // fall through to netstat
-    }
+/** Parse the listening rows of `netstat -ano`. Windows translates the state
+ * column, so listeners are recognised by their remote port, which is always 0. */
+export function parseNetstatListeners(stdout) {
     const seen = new Map();
-    if (stdout.trim()) {
-        try {
-            const parsed = JSON.parse(stdout);
-            const arr = Array.isArray(parsed) ? parsed : [parsed];
-            for (const item of arr) {
-                if (!item || typeof item !== "object")
-                    continue;
-                const o = item;
-                if (typeof o.LocalPort !== "number")
-                    continue;
-                const protocol = o.LocalAddress && o.LocalAddress.includes(":") ? "tcp6" : "tcp";
-                const key = `${o.LocalPort}:${protocol}:${o.OwningProcess ?? 0}`;
-                if (seen.has(key))
-                    continue;
-                const obs = { port: o.LocalPort, pid: o.OwningProcess, protocol, source: "native" };
-                seen.set(key, obs);
-            }
-        }
-        catch {
-            // fall through
-        }
+    for (const line of stdout.split(/\r?\n/)) {
+        const parts = line.trim().split(/\s+/);
+        const local = parts[1] ?? "";
+        if (parts.length < 5 || !parts[2]?.endsWith(":0"))
+            continue;
+        const port = Number(local.split(":").pop());
+        if (!Number.isInteger(port) || port <= 0)
+            continue;
+        const pidValue = Number(parts.at(-1));
+        const pid = Number.isInteger(pidValue) ? pidValue : undefined;
+        const protocol = local.startsWith("[") ? "tcp6" : "tcp";
+        seen.set(`${port}:${protocol}:${pid ?? 0}`, { port, pid, protocol, source: "native" });
     }
-    let fallbackAvailable = false;
-    if (seen.size === 0) {
+    return [...seen.values()];
+}
+async function netstatListeners(run, signal) {
+    const tables = await Promise.all(["TCP", "TCPv6"].map(async (protocol) => {
+        const res = await run("netstat.exe", ["-ano", "-p", protocol], { signal, timeoutMs: 6000 });
+        if (res.code !== 0)
+            throw new Error(`netstat exited with code ${res.code}`);
+        return parseNetstatListeners(res.stdout);
+    }));
+    return tables.flat();
+}
+async function powershellListeners(opts) {
+    const res = await runPowerShell("ports", { signal: opts.signal, timeoutMs: 8000, powershell: opts.powershell });
+    if (res.code !== 0)
+        throw new Error(`Get-NetTCPConnection exited with code ${res.code}`);
+    if (!res.stdout.trim())
+        return [];
+    const seen = new Map();
+    const parsed = JSON.parse(res.stdout);
+    for (const item of Array.isArray(parsed) ? parsed : [parsed]) {
+        if (!item || typeof item !== "object")
+            continue;
+        const o = item;
+        if (typeof o.LocalPort !== "number")
+            continue;
+        const protocol = o.LocalAddress?.includes(":") ? "tcp6" : "tcp";
+        seen.set(`${o.LocalPort}:${protocol}:${o.OwningProcess ?? 0}`, { port: o.LocalPort, pid: o.OwningProcess, protocol, source: "native" });
+    }
+    return [...seen.values()];
+}
+/** Exported with an injectable command runner so it can be tested on any OS. Callers use scanNative. */
+export async function scanWindowsNative(opts, run = runCommand) {
+    // netstat answers in about 30 ms where Get-NetTCPConnection takes over a
+    // second. Either can leave live listeners out; port-truth.ts covers that.
+    let observations = [];
+    let available = false;
+    for (const source of [() => netstatListeners(run, opts.signal), () => powershellListeners(opts)]) {
         try {
-            const res = await runCommand("netstat.exe", ["-ano", "-p", "TCP"], { signal: opts.signal, timeoutMs: 6000 });
-            fallbackAvailable = res.code === 0;
-            if (!fallbackAvailable)
-                throw new Error(`netstat exited with code ${res.code}`);
-            for (const line of res.stdout.split(/\r?\n/)) {
-                const s = line.trim();
-                if (!s.toUpperCase().includes("LISTENING"))
-                    continue;
-                const parts = s.split(/\s+/);
-                if (parts.length < 5)
-                    continue;
-                const local = parts[1] ?? "";
-                const pidStr = parts[parts.length - 1] ?? "";
-                const pid = Number(pidStr);
-                const portStr = local.split(":").pop();
-                const port = portStr ? Number(portStr) : NaN;
-                if (!Number.isInteger(port) || port <= 0)
-                    continue;
-                const protocol = local.startsWith("[") ? "tcp6" : "tcp";
-                const key = `${port}:${protocol}:${Number.isInteger(pid) ? pid : 0}`;
-                if (seen.has(key))
-                    continue;
-                const obs = { port, pid: Number.isInteger(pid) ? pid : undefined, protocol, source: "native" };
-                seen.set(key, obs);
-            }
+            observations = await source();
+            available = true;
+            if (observations.length > 0)
+                break;
         }
         catch {
             opts.signal?.throwIfAborted();
-            // give up — return whatever we have
+            // Try the other source.
         }
     }
-    if (!primaryAvailable && !fallbackAvailable) {
-        throw new Error("PortPilot native scanner unavailable: both Get-NetTCPConnection and netstat failed");
+    if (!available) {
+        throw new Error("PortPilot native scanner unavailable: both netstat and Get-NetTCPConnection failed");
     }
-    const observations = Array.from(seen.values());
     const lookup = await lookupWindowsProcesses(observations.map((o) => o.pid).filter((p) => typeof p === "number"), opts.signal, opts.powershell);
     for (const obs of observations) {
         if (typeof obs.pid !== "number")

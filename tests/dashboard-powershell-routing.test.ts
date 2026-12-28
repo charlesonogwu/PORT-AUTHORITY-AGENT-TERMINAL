@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PowerShellRunner } from "../src/core/powershell-host.js";
-import { hasSonar, scanPorts } from "../src/core/scanner.js";
+import { hasSonar, scanWindowsNative } from "../src/core/scanner.js";
 import { collectProcessSnapshot } from "../src/dashboard/process-info.js";
 import { buildSnapshot } from "../src/dashboard/snapshot.js";
 import { withTempHome } from "./helpers.js";
 
 const windowsOnly = { skip: process.platform !== "win32" ? "PowerShell queries only run on Windows" : false };
 // With the optional `sonar` scanner installed, a snapshot scans ports with it
-// instead of PowerShell, so the three-query expectation below doesn't apply.
+// instead, so the two-query expectation below doesn't apply.
 const windowsWithoutSonar = {
   skip: process.platform !== "win32"
     ? "PowerShell queries only run on Windows"
-    : (await hasSonar()) ? "sonar is installed, so ports are not scanned with PowerShell" : false,
+    : (await hasSonar()) ? "sonar is installed, so listeners are not looked up with PowerShell" : false,
 };
 
 const LISTENER = { LocalPort: 45123, OwningProcess: 777, LocalAddress: "127.0.0.1" };
@@ -44,24 +44,55 @@ test("process snapshot reuses the dashboard's PowerShell session", windowsOnly, 
   assert.equal(snapshot.processes.get(777)?.name, "node.exe");
 });
 
-test("Windows port scan sends both PowerShell queries through the shared session", windowsOnly, async () => {
+const NETSTAT_V4 = [
+  "",
+  "Active Connections",
+  "",
+  "  Proto  Local Address          Foreign Address        State           PID",
+  "  TCP    127.0.0.1:45123        0.0.0.0:0              LISTENING       777",
+  "  TCP    127.0.0.1:45123        127.0.0.1:50001        ESTABLISHED     777",
+  "  TCP    127.0.0.1:50001        127.0.0.1:45123        ESTABLISHED     888",
+].join("\r\n");
+// A German Windows translates the state column.
+const NETSTAT_V6 = "  TCP    [::1]:45124            [::]:0                 ABH\u00d6REN         777\r\n";
+
+test("Windows port scan reads listeners from netstat and asks PowerShell only who owns them", async () => {
   const runner = recordingRunner();
-  const result = await scanPorts({ preferSonar: false, powershell: runner });
-  assert.equal(result.source, "native");
-  assert.equal(runner.scripts.length, 2);
-  const listener = result.observations.find((observation) => observation.port === LISTENER.LocalPort);
-  assert.equal(listener?.pid, LISTENER.OwningProcess);
-  assert.equal(listener?.command, "node.exe");
+  const commands: string[] = [];
+  const observations = await scanWindowsNative({ powershell: runner }, async (cmd, args) => {
+    commands.push([cmd, ...args].join(" "));
+    return { stdout: args.includes("TCPv6") ? NETSTAT_V6 : NETSTAT_V4, stderr: "", code: 0 };
+  });
+  assert.deepEqual(commands, ["netstat.exe -ano -p TCP", "netstat.exe -ano -p TCPv6"]);
+  assert.deepEqual(runner.scripts, ["owners"]);
+  assert.deepEqual(
+    observations.map((o) => [o.port, o.protocol, o.pid, o.command, o.commandLine]),
+    [[45123, "tcp", 777, "node.exe", "node server.js"], [45124, "tcp6", 777, "node.exe", "node server.js"]],
+  );
+});
+
+for (const [name, result] of [
+  ["fails", { stdout: "", stderr: "denied", code: 1 }],
+  ["lists nothing", { stdout: "", stderr: "", code: 0 }],
+] as const) {
+  test(`Windows port scan falls back to the shared PowerShell session when netstat ${name}`, async () => {
+    const runner = recordingRunner();
+    const observations = await scanWindowsNative({ powershell: runner }, async () => result);
+    assert.deepEqual(runner.scripts, ["ports", "owners"]);
+    assert.deepEqual(observations.map((o) => [o.port, o.pid, o.command]), [[LISTENER.LocalPort, 777, "node.exe"]]);
+  });
+}
+
+test("Windows port scan fails when neither source works, instead of reporting no listeners", async () => {
+  const runner: PowerShellRunner = { run: async () => { throw new Error("no powershell"); } };
+  await assert.rejects(scanWindowsNative({ powershell: runner }, async () => { throw new Error("no netstat"); }), /native scanner unavailable/);
 });
 
 test("dashboard snapshot runs every PowerShell query through the shared session", windowsWithoutSonar, async () => {
   await withTempHome(async () => {
     const runner = recordingRunner();
     const snapshot = await buildSnapshot({ powershell: runner });
-    assert.equal(runner.scripts.length, 3, "a dashboard refresh started its own powershell.exe");
-    assert.ok(runner.scripts.some((script) => script === "ports"));
-    assert.ok(runner.scripts.some((script) => script === "owners"));
-    assert.ok(runner.scripts.some((script) => script === "processes"));
+    assert.deepEqual([...runner.scripts].sort(), ["owners", "processes"], "a dashboard refresh started its own powershell.exe");
     assert.ok(Array.isArray(snapshot.liveSessions));
   });
 });

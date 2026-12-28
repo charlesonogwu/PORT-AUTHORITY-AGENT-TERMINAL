@@ -48,13 +48,18 @@ export declare function parseUnixPsOutput(stdout: string): Map<number, {
     command?: string;
     commandLine?: string;
 }>;
-type UnixCommandRunner = (cmd: string, args: string[], opts?: {
+type CommandRunner = (cmd: string, args: string[], opts?: {
     signal?: AbortSignal;
     timeoutMs?: number;
 }) => Promise<ExecResult>;
+/** Parse the listening rows of `netstat -ano`. Windows translates the state
+ * column, so listeners are recognised by their remote port, which is always 0. */
+export declare function parseNetstatListeners(stdout: string): PortObservation[];
+/** Exported with an injectable command runner so it can be tested on any OS. Callers use scanNative. */
+export declare function scanWindowsNative(opts: ScanOptions, run?: CommandRunner): Promise<PortObservation[]>;
 /** Exported with an injectable command runner so the lsof and ss branches can
  * be tested on any OS. Callers use scanNative. */
-export declare function scanUnixNative(opts: ScanOptions, run?: UnixCommandRunner): Promise<PortObservation[]>;
+export declare function scanUnixNative(opts: ScanOptions, run?: CommandRunner): Promise<PortObservation[]>;
 /** One running process, as the OS process list reports it. */
 export interface ProcessRecord {
     pid: number;
