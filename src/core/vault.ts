@@ -346,7 +346,7 @@ async function findItem(session: string, name: string): Promise<FullItem> {
   return selection.item;
 }
 
-const PAGE_CODES = new Set(["site_mismatch", "no_login_fields", "selector_not_found", "not_a_password_field", "ambiguous_username_field"]);
+const PAGE_CODES = new Set(["site_mismatch", "no_login_fields", "selector_not_found", "not_a_password_field", "field_not_usable", "ambiguous_username_field"]);
 
 /** Type a saved login into the page. Returns which fields were filled; never a secret. */
 export interface SignInResult {
@@ -402,6 +402,7 @@ export async function signInFromVault(page: FillTarget, input: SignInInput): Pro
       no_login_fields: "no visible username or password field on this page; pass usernameSelector/passwordSelector if the form is unusual",
       selector_not_found: `the ${result?.field ?? "given"} selector matched nothing`,
       not_a_password_field: "passwordSelector must point at an <input type=\"password\">",
+      field_not_usable: `the ${result?.field ?? "given"} selector must point at a visible, editable text field`,
       ambiguous_username_field: "more than one field could be the username; pass usernameSelector",
     };
     throw new VaultError(code, why[code]!);

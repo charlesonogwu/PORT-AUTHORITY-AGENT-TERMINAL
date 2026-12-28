@@ -87,6 +87,16 @@ test("Domain matching rejects lookalike and parent domains", () => {
   assert.equal(allowed("https://bank.example.com/", "https://login.bank.example.com"), false);
 });
 
+test("a login for a host that rents out subdomains never reaches a customer's subdomain", () => {
+  for (const saved of ["https://wordpress.com/log-in", "https://www.wordpress.com"]) {
+    assert.equal(allowed("https://wordpress.com/log-in", saved), true);
+    assert.equal(allowed("https://www.wordpress.com/", saved), true);
+    assert.equal(allowed("https://someone.wordpress.com/", saved), false);
+  }
+  assert.equal(allowed("https://my-shop.myshopify.com/admin", "https://my-shop.myshopify.com"), true);
+  assert.equal(allowed("https://other.myshopify.com/admin", "https://my-shop.myshopify.com"), false);
+});
+
 test("www. never widens a login to a shared suffix like gov.uk", () => {
   assert.equal(allowed("https://www.gov.uk/sign-in", "https://www.gov.uk"), true);
   assert.equal(allowed("https://other-agency.gov.uk/", "https://www.gov.uk"), false);

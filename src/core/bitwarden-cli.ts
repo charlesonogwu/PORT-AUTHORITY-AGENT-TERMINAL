@@ -30,6 +30,7 @@ export type VaultErrorCode =
   | "ambiguous_item"
   | "not_a_login"
   | "no_site"
+  | "field_not_usable"
   | "needs_confirmation"
   | "site_mismatch"
   | "no_login_fields"

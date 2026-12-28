@@ -741,7 +741,7 @@ export function buildMcpServer(): McpServer {
       description:
         "Capture the tab as a PNG and save it to disk (default: ~/.portpilot/shots/<lane>-<ts>.png). Returns the file path — read it with " +
         "an image-capable tool if you need to see it. Works for chrome/edge (CDP) and firefox (BiDi) lanes.",
-      inputSchema: { ...pageToolTarget, path: z.string().optional().describe("Optional output .png path. Default: ~/.portpilot/shots/.") },
+      inputSchema: { ...pageToolTarget, path: z.string().optional().describe("Optional output path; must end in .png and never replaces a file that is not a PNG. Default: ~/.portpilot/shots/.") },
     },
     async (args) => withPage(args, async (page) => ({ screenshot: await page.screenshot(args.path, args.tab) })),
   );

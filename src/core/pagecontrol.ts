@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BrowserKind, Lane, laneBrowser } from "./lane.js";
 import { portpilotHome } from "./paths.js";
@@ -95,6 +95,22 @@ function assertNavigableUrl(url: string): void {
   }
 }
 
+const PNG_START = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** Save a screenshot where the agent asked, but never over anything that isn't a PNG already. */
+export async function saveShot(path: string, png: Buffer): Promise<void> {
+  if (!/\.png$/i.test(path)) throw new PageControlError("the screenshot path must end in .png");
+  const existing = await open(path, "r").catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return undefined;
+    throw new PageControlError(`can't save the screenshot to ${path}`);
+  });
+  if (existing) {
+    const { buffer } = await existing.read(Buffer.alloc(PNG_START.length), 0, PNG_START.length, 0).finally(() => existing.close());
+    if (!buffer.equals(PNG_START)) throw new PageControlError(`${path} exists and isn't a PNG; pick another path`);
+  }
+  await writeFile(path, png, existing ? {} : { flag: "wx" });
+}
+
 async function defaultShotPath(lane: Lane): Promise<string> {
   const dir = join(portpilotHome(), "shots");
   await mkdir(dir, { recursive: true });
@@ -187,7 +203,7 @@ class BidiPageController implements PageController {
     const b64 = await this.client.screenshot(ctx);
     const path = outFile ?? (await defaultShotPath(this.lane));
     const buf = Buffer.from(b64, "base64");
-    await writeFile(path, buf);
+    await saveShot(path, buf);
     return { path, bytes: buf.length };
   }
 
@@ -286,7 +302,7 @@ class CdpPageController implements PageController {
     const b64 = await client.screenshot();
     const path = outFile ?? (await defaultShotPath(this.lane));
     const buf = Buffer.from(b64, "base64");
-    await writeFile(path, buf);
+    await saveShot(path, buf);
     return { path, bytes: buf.length };
   }
 

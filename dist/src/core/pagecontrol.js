@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { laneBrowser } from "./lane.js";
 import { portpilotHome } from "./paths.js";
@@ -60,6 +60,23 @@ function assertNavigableUrl(url) {
     if (!isSafeInitialUrl(url)) {
         throw new PageControlError(`refusing to navigate to "${url}" — URLs must use http/https/about/file/view-source/data scheme and must not begin with "-".`);
     }
+}
+const PNG_START = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+/** Save a screenshot where the agent asked, but never over anything that isn't a PNG already. */
+export async function saveShot(path, png) {
+    if (!/\.png$/i.test(path))
+        throw new PageControlError("the screenshot path must end in .png");
+    const existing = await open(path, "r").catch((err) => {
+        if (err.code === "ENOENT")
+            return undefined;
+        throw new PageControlError(`can't save the screenshot to ${path}`);
+    });
+    if (existing) {
+        const { buffer } = await existing.read(Buffer.alloc(PNG_START.length), 0, PNG_START.length, 0).finally(() => existing.close());
+        if (!buffer.equals(PNG_START))
+            throw new PageControlError(`${path} exists and isn't a PNG; pick another path`);
+    }
+    await writeFile(path, png, existing ? {} : { flag: "wx" });
 }
 async function defaultShotPath(lane) {
     const dir = join(portpilotHome(), "shots");
@@ -143,7 +160,7 @@ class BidiPageController {
         const b64 = await this.client.screenshot(ctx);
         const path = outFile ?? (await defaultShotPath(this.lane));
         const buf = Buffer.from(b64, "base64");
-        await writeFile(path, buf);
+        await saveShot(path, buf);
         return { path, bytes: buf.length };
     }
     async close() {
@@ -226,7 +243,7 @@ class CdpPageController {
         const b64 = await client.screenshot();
         const path = outFile ?? (await defaultShotPath(this.lane));
         const buf = Buffer.from(b64, "base64");
-        await writeFile(path, buf);
+        await saveShot(path, buf);
         return { path, bytes: buf.length };
     }
     async close() {

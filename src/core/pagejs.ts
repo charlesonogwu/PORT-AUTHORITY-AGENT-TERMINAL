@@ -122,7 +122,8 @@ export interface LoginFillInput {
  *     page's own scripts can't patch the built-ins it uses or read its source;
  *   - it re-checks the page's site at the moment of typing, mirroring
  *     vault-match.ts, so a redirect after the caller's check gets nothing;
- *   - the password only ever goes into an <input type="password">;
+ *   - the password only ever goes into a visible <input type="password">, and
+ *     the username into a visible text field, also when a selector is given;
  *   - the result says which fields were filled and never echoes a value.
  * Fills whatever is on the page, so two-step logins (email, then password)
  * take one call per step.
@@ -158,7 +159,8 @@ export function loginFillExpr(input: LoginFillInput): string {
       if (passSel !== null) {
         pw = document.querySelector(passSel);
         if (!pw) return { ok: false, code: "selector_not_found", field: "password" };
-        if (typeOf(pw) !== "password") return { ok: false, code: "not_a_password_field" };
+        if (pw.tagName !== "INPUT" || typeOf(pw) !== "password") return { ok: false, code: "not_a_password_field" };
+        if (!usable(pw)) return { ok: false, code: "field_not_usable", field: "password" };
       } else {
         pw = inputs.find((el) => typeOf(el) === "password") || null;
       }
@@ -169,6 +171,7 @@ export function loginFillExpr(input: LoginFillInput): string {
       if (userSel !== null) {
         user = document.querySelector(userSel);
         if (!user) return { ok: false, code: "selector_not_found", field: "username" };
+        if (user.tagName !== "INPUT" || typeOf(user) === "password" || !usable(user)) return { ok: false, code: "field_not_usable", field: "username" };
       } else if (pw) {
         // Only look inside the password's own form, so a header search box is never the username.
         const scope = pw.form ? textish.filter((el) => el.form === pw.form) : [];

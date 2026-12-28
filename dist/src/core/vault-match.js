@@ -63,6 +63,18 @@ const SHARED_SUFFIX = /^(?:co|com|gov|ac|org|net|edu|nhs|mil|ltd|plc|sch|police|
 function isSharedSuffix(host) {
     return !host.includes(".") ? !LOCAL_HOSTS.has(host) : SHARED_SUFFIX.test(host);
 }
+/**
+ * Hosts whose subdomains belong to their customers: a login saved for the host
+ * itself must never be typed into somebody's shop, blog or app there. Not
+ * complete either; the "Host" match setting in Bitwarden does this for any site.
+ */
+const CUSTOMER_SUBDOMAINS = new Set([
+    "amazonaws.com", "azurewebsites.net", "blogspot.com", "cloudfront.net", "firebaseapp.com", "fly.dev", "github.io",
+    "gitlab.io", "glitch.me", "herokuapp.com", "myshopify.com", "neocities.org", "netlify.app", "ngrok.app", "ngrok.io",
+    "ngrok-free.app", "notion.site", "onrender.com", "pages.dev", "railway.app", "replit.app", "repl.co", "sharepoint.com",
+    "squarespace.com", "substack.com", "surge.sh", "trycloudflare.com", "tumblr.com", "vercel.app", "web.app", "webflow.io",
+    "weebly.com", "windows.net", "wixsite.com", "wordpress.com", "workers.dev", "zendesk.com",
+]);
 /** The base a Domain rule covers: drop a leading www. unless that would leave a shared suffix. */
 function domainBase(hostname) {
     const host = hostname.toLowerCase();
@@ -80,7 +92,9 @@ export function loginRulesFor(item) {
         const match = u.match ?? MATCH_DOMAIN;
         if (match === MATCH_DOMAIN) {
             const base = domainBase(url.hostname);
-            if (base)
+            if (base && CUSTOMER_SUBDOMAINS.has(base))
+                rules.push({ type: "host", host: base }, { type: "host", host: `www.${base}` });
+            else if (base)
                 rules.push({ type: "domain", base });
         }
         else if (match === MATCH_HOST)
