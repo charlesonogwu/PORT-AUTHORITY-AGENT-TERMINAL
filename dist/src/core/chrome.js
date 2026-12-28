@@ -6,6 +6,7 @@ import { posix } from "node:path";
 import { isWindows } from "./paths.js";
 import { normalizeCwd } from "./lane.js";
 import { macAppBundle, startMacAppQuietly } from "./mac-app.js";
+import { macWindowArgs } from "./mac-window.js";
 import { observationsForPort } from "./scanner.js";
 export function isChromeProcess(o) {
     const cmd = (o.command ?? "").toLowerCase();
@@ -327,6 +328,7 @@ export function buildLaunchPlan(lane, opts = {}) {
         // Mode flags (off-screen for background, --headless=new for headless,
         // nothing for visible) go before any caller extraArgs and the URL.
         ...modeLaunchArgs(mode, opts.platform),
+        ...((opts.platform ?? process.platform) === "darwin" && mode !== "headless" ? macWindowArgs(lane) : []),
     ];
     if (opts.extraArgs)
         args.push(...opts.extraArgs);

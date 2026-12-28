@@ -5,7 +5,8 @@ import { portpilotHome } from "./paths.js";
 import { checkLane } from "./allocator.js";
 import { isSafeInitialUrl } from "./chrome.js";
 import { BidiClient } from "./bidi.js";
-import { CdpClient, CdpError, activateCdpTab, createCdpTab, listCdpPages } from "./cdp.js";
+import { type CloseTabResult, closeAgentTab, closeLeftoverAgentTabs, rememberAgentTab, whileSwitching, withAgentTab } from "./agent-tabs.js";
+import { CdpClient, CdpError, type CdpTarget, activateCdpTab, createCdpTab, listCdpPages } from "./cdp.js";
 import { ensureMacWindow, frontmostMacPid, openQuietWindow, openTabBehind, showMacApp } from "./mac-app.js";
 import { clickExpr, evalWrapperExpr, fillExpr, metaExpr, textExpr } from "./pagejs.js";
 
@@ -48,6 +49,8 @@ export interface PageController {
    *  alternative to reserving another lane — a tab costs ~100-200 MB, a whole
    *  extra lane costs ~0.5-1.5 GB). Navigates it when `url` is given. */
   newTab(url?: string): Promise<PageTab>;
+  /** Close a tab an agent opened. Refuses any other tab, and one a person has used. */
+  closeTab(tabId: string): Promise<CloseTabResult>;
   navigate(url: string, tabId?: string): Promise<{ url: string; title: string }>;
   /** Evaluate a caller-supplied JS EXPRESSION; awaited and JSON round-tripped. */
   evalExpression(expression: string, tabId?: string): Promise<unknown>;
@@ -146,6 +149,11 @@ class BidiPageController implements PageController {
     return { id: ctx, url: "about:blank" };
   }
 
+  async closeTab(): Promise<CloseTabResult> {
+    // Firefox tab ids change on every connection, so none can be proven to be an agent's.
+    return { closed: false, reason: "PortPilot can't tell which Firefox tabs an agent opened, so it doesn't close them" };
+  }
+
   async navigate(url: string, tabId?: string): Promise<{ url: string; title: string }> {
     assertNavigableUrl(url);
     const ctx = await this.resolveContext(tabId);
@@ -214,7 +222,7 @@ class CdpPageController implements PageController {
     this.browser = browser;
   }
 
-  private async resolveTarget(tabId?: string): Promise<{ id: string; wsUrl: string }> {
+  private async resolveTarget(tabId?: string): Promise<CdpTarget & { webSocketDebuggerUrl: string }> {
     const pages = await listCdpPages(this.port);
     if (pages.length === 0) throw new PageControlError("browser has no open page tabs");
     const picked = pickTab(
@@ -225,16 +233,19 @@ class CdpPageController implements PageController {
     if (!page.webSocketDebuggerUrl) {
       throw new PageControlError(`tab ${page.id} has no webSocketDebuggerUrl — another client may hold its debugger`);
     }
-    return { id: page.id, wsUrl: page.webSocketDebuggerUrl };
+    return { ...page, webSocketDebuggerUrl: page.webSocketDebuggerUrl };
   }
 
-  private async clientFor(tabId?: string): Promise<CdpClient> {
+  /** Run one action on a tab, keeping its agent-tab record current. */
+  private async onTab<T>(tabId: string | undefined, kind: "read" | "goto" | "act", fn: (client: CdpClient) => Promise<T>): Promise<T> {
     const target = await this.resolveTarget(tabId);
-    const existing = this.clients.get(target.id);
-    if (existing) return existing;
-    const client = await CdpClient.connect(target.wsUrl);
-    this.clients.set(target.id, client);
-    return client;
+    let client = this.clients.get(target.id);
+    if (!client) {
+      client = await CdpClient.connect(target.webSocketDebuggerUrl);
+      this.clients.set(target.id, client);
+    }
+    const connected = client;
+    return withAgentTab(this.lane, target, kind, () => fn(connected), () => connected.requestedLoaderId);
   }
 
   async tabs(): Promise<PageTab[]> {
@@ -243,7 +254,9 @@ class CdpPageController implements PageController {
   }
 
   async newTab(url?: string): Promise<PageTab> {
-    const target = await this.openTab();
+    if (process.platform === "darwin") await closeLeftoverAgentTabs(this.lane);
+    const target = await whileSwitching(this.lane, () => this.openTab());
+    await rememberAgentTab(this.lane, target.id);
     if (url) {
       const meta = await this.navigate(url, target.id);
       return { id: target.id, url: meta.url, title: meta.title };
@@ -261,42 +274,41 @@ class CdpPageController implements PageController {
     return createCdpTab(this.port);
   }
 
+  async closeTab(tabId: string): Promise<CloseTabResult> {
+    return closeAgentTab(this.lane, await this.resolveTarget(tabId));
+  }
+
   async navigate(url: string, tabId?: string): Promise<{ url: string; title: string }> {
     assertNavigableUrl(url);
-    const client = await this.clientFor(tabId);
-    await client.navigate(url);
-    const meta = (await client.evalJson(metaExpr())) as { url: string; title: string };
+    const meta = await this.onTab(tabId, "goto", async (client) => {
+      await client.navigate(url);
+      return (await client.evalJson(metaExpr())) as { url: string; title: string };
+    });
     return { url: meta.url, title: meta.title };
   }
 
   async evalExpression(expression: string, tabId?: string): Promise<unknown> {
-    const client = await this.clientFor(tabId);
-    return client.evalJson(evalWrapperExpr(expression));
+    return this.onTab(tabId, "act", (client) => client.evalJson(evalWrapperExpr(expression)));
   }
 
   async evalIsolatedJson(expression: string, tabId?: string): Promise<unknown> {
-    const client = await this.clientFor(tabId);
-    return client.evalJsonIsolated(expression, ISOLATED_WORLD);
+    return this.onTab(tabId, "act", (client) => client.evalJsonIsolated(expression, ISOLATED_WORLD));
   }
 
   async text(selector: string | undefined, tabId?: string): Promise<{ found: boolean; truncated?: boolean; text: string }> {
-    const client = await this.clientFor(tabId);
-    return (await client.evalJson(textExpr(selector, TEXT_CAP_CHARS))) as { found: boolean; truncated?: boolean; text: string };
+    return (await this.onTab(tabId, "read", (client) => client.evalJson(textExpr(selector, TEXT_CAP_CHARS)))) as { found: boolean; truncated?: boolean; text: string };
   }
 
   async click(selector: string, tabId?: string): Promise<{ clicked: boolean; error?: string }> {
-    const client = await this.clientFor(tabId);
-    return (await client.evalJson(clickExpr(selector))) as { clicked: boolean; error?: string };
+    return (await this.onTab(tabId, "act", (client) => client.evalJson(clickExpr(selector)))) as { clicked: boolean; error?: string };
   }
 
   async fill(selector: string, value: string, tabId?: string): Promise<{ filled: boolean; value?: string; error?: string }> {
-    const client = await this.clientFor(tabId);
-    return (await client.evalJson(fillExpr(selector, value))) as { filled: boolean; value?: string; error?: string };
+    return (await this.onTab(tabId, "act", (client) => client.evalJson(fillExpr(selector, value)))) as { filled: boolean; value?: string; error?: string };
   }
 
   async screenshot(outFile: string | undefined, tabId?: string): Promise<{ path: string; bytes: number }> {
-    const client = await this.clientFor(tabId);
-    const b64 = await client.screenshot();
+    const b64 = await this.onTab(tabId, "read", (client) => client.screenshot());
     const path = outFile ?? (await defaultShotPath(this.lane));
     const buf = Buffer.from(b64, "base64");
     await writeFile(path, buf);
@@ -364,4 +376,11 @@ export async function showMacBrowser(lane: Lane, tabRef?: string): Promise<boole
     if (!(await ensureMacWindow(lane)) && tabRef) await activateCdpTab(port, pickTab(await listCdpPages(port), tabRef).id);
   }
   return showMacApp(verdict.observation.pid);
+}
+
+/** Close leftover agent tabs on macOS; see closeLeftoverAgentTabs. Other systems keep every tab. */
+export async function tidyMacTabs(lane: Lane, options: { finished?: boolean } = {}): Promise<number> {
+  if (process.platform !== "darwin" || laneBrowser(lane) === "firefox") return 0;
+  const verdict = await checkLane(lane).then((check) => check.verdict, () => undefined);
+  return verdict?.kind === "safe-attach" ? closeLeftoverAgentTabs(lane, options) : 0;
 }

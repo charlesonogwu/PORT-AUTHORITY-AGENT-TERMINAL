@@ -6,6 +6,7 @@ import { join, posix } from "node:path";
 import { isWindows } from "./paths.js";
 import { Lane, normalizeCwd } from "./lane.js";
 import { macAppBundle, startMacAppQuietly } from "./mac-app.js";
+import { macWindowArgs } from "./mac-window.js";
 import { PortObservation, observationsForPort } from "./scanner.js";
 
 /**
@@ -414,6 +415,7 @@ export function buildLaunchPlan(lane: Lane, opts: LaunchChromeOptions = {}): Lau
     // Mode flags (off-screen for background, --headless=new for headless,
     // nothing for visible) go before any caller extraArgs and the URL.
     ...modeLaunchArgs(mode, opts.platform),
+    ...((opts.platform ?? process.platform) === "darwin" && mode !== "headless" ? macWindowArgs(lane) : []),
   ];
   if (opts.extraArgs) args.push(...opts.extraArgs);
   // initialUrl must be the LAST positional arg — Chrome treats trailing

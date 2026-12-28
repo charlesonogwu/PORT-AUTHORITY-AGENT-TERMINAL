@@ -70,9 +70,18 @@ export async function activateCdpTab(port, id, timeoutMs = 5_000) {
     if (!res.ok)
         throw new CdpError(`CDP /json/activate failed: HTTP ${res.status}`);
 }
+/** Close one tab by id. */
+export async function closeCdpTab(port, id, timeoutMs = 5_000) {
+    const res = await fetch(`http://127.0.0.1:${port}/json/close/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(timeoutMs) })
+        .catch(() => { throw new CdpError(`could not reach CDP on http://127.0.0.1:${port} to close a tab`); });
+    if (!res.ok)
+        throw new CdpError(`CDP /json/close failed: HTTP ${res.status}`);
+}
 export class CdpClient {
     ws;
     nextId = 1;
+    /** Loader id of the document the last navigate() asked for. */
+    requestedLoaderId;
     pending = new Map();
     constructor(ws) {
         this.ws = ws;
@@ -148,6 +157,7 @@ export class CdpClient {
     /** Navigate and poll until document.readyState === "complete". */
     async navigate(url) {
         const nav = await this.send("Page.navigate", { url });
+        this.requestedLoaderId = typeof nav.loaderId === "string" ? nav.loaderId : undefined;
         if (typeof nav.errorText === "string" && nav.errorText.length > 0) {
             throw new CdpError(`navigation failed: ${nav.errorText}`);
         }
