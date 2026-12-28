@@ -129,7 +129,8 @@ export class BidiClient {
 
   /** Open a NEW top-level context (tab) and return its id. */
   async createContext(): Promise<string> {
-    const result = await this.send("browsingContext.create", { type: "tab" });
+    // Firefox raises its window for a tab opened in the foreground; on macOS that takes the user's screen.
+    const result = await this.send("browsingContext.create", { type: "tab", ...(process.platform === "darwin" ? { background: true } : {}) });
     const context = result.context as string | undefined;
     if (!context) throw new BidiError("browsingContext.create returned no context id");
     return context;

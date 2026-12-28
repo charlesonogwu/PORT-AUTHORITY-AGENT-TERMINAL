@@ -25,7 +25,7 @@ For an explicitly requested saved website login, call `find_saved_login` with th
 
 Otherwise call `open` with this task's owner, cwd, sessionId, and requested URL. Omit `browser` unless the user chose one. On macOS browsers open and work behind the user's windows; call `show_browser` only when the user must do something in the browser themselves, such as a CAPTCHA, or asked to see it. Use visible mode when the user needs to interact, and background/headless mode when appropriate for the task. Never use a personal browser profile.
 
-If `open` reports that the browser was already running, its `url` and `mode` were not applied: navigate with `page_goto` instead.
+If `open` reports that the browser was already running, its `url` and `mode` were not applied: navigate with `page_goto` instead (unless it says `reopenedWindow`, which did open the url).
 
 ## Complete and verify
 

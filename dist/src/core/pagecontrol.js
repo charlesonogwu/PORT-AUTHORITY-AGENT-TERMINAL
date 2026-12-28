@@ -6,7 +6,7 @@ import { checkLane } from "./allocator.js";
 import { isSafeInitialUrl } from "./chrome.js";
 import { BidiClient } from "./bidi.js";
 import { CdpClient, CdpError, activateCdpTab, createCdpTab, listCdpPages } from "./cdp.js";
-import { frontmostMacPid, openQuietWindow, openTabBehind, showMacApp } from "./mac-app.js";
+import { ensureMacWindow, frontmostMacPid, openQuietWindow, openTabBehind, showMacApp } from "./mac-app.js";
 import { clickExpr, evalWrapperExpr, fillExpr, metaExpr, textExpr } from "./pagejs.js";
 /**
  * The uniform page-control façade: ONE interface for driving a lane's
@@ -155,12 +155,16 @@ class BidiPageController {
 class CdpPageController {
     port;
     lane;
+    pid;
     browser;
     /** One attached client per target, opened lazily and reused. */
     clients = new Map();
-    constructor(port, lane, browser) {
+    constructor(port, lane, browser, 
+    /** Pid of the browser verified on the port. */
+    pid) {
         this.port = port;
         this.lane = lane;
+        this.pid = pid;
         this.browser = browser;
     }
     async resolveTarget(tabId) {
@@ -201,7 +205,7 @@ class CdpPageController {
             if ((await listCdpPages(this.port)).length === 0)
                 return { id: await openQuietWindow(this.port, "about:blank"), url: "about:blank" };
             const front = await frontmostMacPid();
-            if (front === undefined || front === this.lane.browserPid)
+            if (front === undefined || front === this.pid)
                 return { id: await openTabBehind(this.port), url: "about:blank" };
         }
         return createCdpTab(this.port);
@@ -269,7 +273,7 @@ export async function openPageController(lane) {
         return new BidiPageController(client, lane);
     }
     try {
-        return new CdpPageController(port, lane, browser);
+        return new CdpPageController(port, lane, browser, check.verdict.observation.pid);
     }
     catch (err) {
         if (err instanceof CdpError)
@@ -287,11 +291,8 @@ export async function showMacBrowser(lane, tabRef) {
     }
     if (laneBrowser(lane) !== "firefox") {
         const port = lane.chromeDebugPort;
-        const pages = await listCdpPages(port);
-        if (pages.length === 0)
-            await openQuietWindow(port, "chrome://newtab/");
-        else if (tabRef)
-            await activateCdpTab(port, pickTab(pages, tabRef).id);
+        if (!(await ensureMacWindow(lane)) && tabRef)
+            await activateCdpTab(port, pickTab(await listCdpPages(port), tabRef).id);
     }
     return showMacApp(verdict.observation.pid);
 }

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { CdpClient, CdpError } from "./cdp.js";
+import { CdpClient, CdpError, listCdpPages } from "./cdp.js";
+import { type Lane, laneBrowser } from "./lane.js";
 
 /**
  * Keeps agent browsers out of the user's way on macOS.
@@ -43,6 +44,17 @@ export async function openQuietWindow(port: number, url: string, bounds: { left?
   return createTarget(port, { ...bounds, url, newWindow: true, background: true });
 }
 
+/**
+ * A browser on macOS keeps running without a window: after its last one is
+ * closed, or if a start was cut short before its window opened.
+ */
+export async function ensureMacWindow(lane: Lane, url?: string): Promise<boolean> {
+  if (process.platform !== "darwin" || laneBrowser(lane) === "firefox") return false;
+  if ((await listCdpPages(lane.chromeDebugPort!)).length > 0) return false;
+  await openQuietWindow(lane.chromeDebugPort!, url || "chrome://newtab/");
+  return true;
+}
+
 /** Open a tab without switching the window to it. */
 export async function openTabBehind(port: number): Promise<string> {
   return createTarget(port, { url: "about:blank", background: true });
@@ -63,7 +75,8 @@ export async function frontmostMacPid(): Promise<number | undefined> {
 /** Bring one running copy of an app to the front, on purpose. True once it is there. */
 export async function showMacApp(pid: number): Promise<boolean> {
   const script = `ObjC.import("AppKit"); $.NSRunningApplication.runningApplicationWithProcessIdentifier(${Math.trunc(pid)}).activateWithOptions($.NSApplicationActivateAllWindows)`;
-  await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", script], { timeout: 10_000 });
+  // Fails for a browser without a window of its own (headless); the check below then says no.
+  await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", script], { timeout: 10_000 }).catch(() => undefined);
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if ((await frontmostMacPid()) === pid) return true;
     await new Promise((resolve) => setTimeout(resolve, 100));

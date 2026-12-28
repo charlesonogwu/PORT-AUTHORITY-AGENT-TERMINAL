@@ -8,6 +8,8 @@ export interface BrowserOwnerDependencies {
     launch(lane: Lane, request: SupervisorLaunchRequest): Promise<LaunchResult>;
     /** Open the first window of a browser that was started without one. */
     openWindow?(lane: Lane, url: string): Promise<void>;
+    /** Give a running browser a window if it has none. True if it opened one. */
+    ensureWindow?(lane: Lane, url?: string): Promise<boolean>;
     persist(lane: Lane): Promise<void>;
     close(lane: Lane): Promise<boolean>;
     verifyAttempts?: number;

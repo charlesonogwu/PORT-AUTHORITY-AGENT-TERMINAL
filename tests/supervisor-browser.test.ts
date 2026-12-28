@@ -289,3 +289,45 @@ test("a deadline expiring during registry persistence prevents the browser spawn
   assert.equal(launches, 0);
   assert.equal(writes, 1, "an expired pre-spawn operation must not wait on a second cleanup write");
 });
+
+/** A Mac browser started without a window: the port answers from the `up`-th check on, and windows are counted. */
+function windowless(options: { up: number; openWindow?: () => Promise<void> }) {
+  const state = { checks: 0, windows: [] as Array<string | undefined>, lane: lane() };
+  const attached: ChromeAttachVerdict = { kind: "safe-attach", port: 9322, observation: { port: 9322, pid: 4242, source: "native" } };
+  const owner = createBrowserOwner({
+    supervisorId: "supervisor-window",
+    getLane: async () => state.lane,
+    check: async () => ++state.checks >= options.up ? attached : { kind: "safe-free", port: 9322 },
+    launch: async () => ({ binary: "chrome", args: [], spawned: true, mode: "visible", windowUrl: "https://example.com/" }),
+    openWindow: async (_lane, url) => { await options.openWindow?.(); state.windows.push(url); },
+    ensureWindow: async (_lane, url) => { if (state.windows.length > 0) return false; state.windows.push(url); return true; },
+    persist: async (updated) => { state.lane = updated; },
+    close: async () => true,
+    verifyAttempts: 2,
+    verifyDelayMs: 1,
+  });
+  return { owner, state };
+}
+
+test("a browser started without a window gets one after it is verified", async () => {
+  const { owner, state } = windowless({ up: 2 });
+  assert.equal((await owner.launch({ laneId: "lane-a" })).pid, 4242);
+  assert.deepEqual(state.windows, ["https://example.com/"]);
+  assert.equal((await owner.launch({ laneId: "lane-a" })).openedWindow, undefined, "a second open leaves it alone");
+});
+
+test("a retry after a start that was too slow opens the missing window", async () => {
+  const { owner, state } = windowless({ up: 4 });
+  await assert.rejects(owner.launch({ laneId: "lane-a" }), /did not become attachable/);
+  const retry = await owner.launch({ laneId: "lane-a", initialUrl: "https://example.com/2" });
+  assert.equal(retry.openedWindow, true);
+  assert.deepEqual(state.windows, ["https://example.com/2"]);
+});
+
+test("a retry after the window failed to open opens it, and the browser stays recorded", async () => {
+  const { owner, state } = windowless({ up: 2, openWindow: async () => { throw new Error("no window"); } });
+  await assert.rejects(owner.launch({ laneId: "lane-a" }), /no window/);
+  assert.equal(state.lane.browserState, "recoverable");
+  assert.equal(state.lane.browserPid, 4242);
+  assert.equal((await owner.launch({ laneId: "lane-a" })).openedWindow, true);
+});

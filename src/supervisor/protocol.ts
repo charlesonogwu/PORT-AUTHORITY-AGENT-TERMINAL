@@ -11,6 +11,8 @@ export interface SupervisorLaunchResult {
   laneId: string;
   pid?: number;
   reused: boolean;
+  /** The running browser had no window, so one was opened. */
+  openedWindow?: boolean;
   command?: { binary: string; args: string[] };
   mode?: "visible" | "background" | "headless";
 }

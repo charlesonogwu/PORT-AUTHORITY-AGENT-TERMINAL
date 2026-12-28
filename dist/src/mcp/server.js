@@ -4,7 +4,7 @@ import { z } from "zod";
 import { adoptProfileLane, allocateLane, checkLane, findFreePort } from "../core/allocator.js";
 import { AmbiguousLaneError, filterLanes, listLanes, markStaleLanes, rememberLaneProfile, removeLane, resolveLaneSelector, setLaneStatus, touchLane } from "../core/registry.js";
 import { hasSonar, scanPorts } from "../core/scanner.js";
-import { evaluateChromeAttach, launchChromeForLane, resolveChromeMode } from "../core/chrome.js";
+import { evaluateChromeAttach, isSafeInitialUrl, launchChromeForLane, resolveChromeMode } from "../core/chrome.js";
 import { assertModeSupported, browserLabel, describePortHolder, launchBrowserForLane, normalizeBrowserKind } from "../core/browsers.js";
 import { loadConfig } from "../core/config.js";
 import { portpilotHome, profilesDir } from "../core/paths.js";
@@ -135,14 +135,19 @@ export function buildMcpServer() {
         }
         // Already running our browser with the matching profile?
         if (result.verdict.kind === "safe-attach") {
-            const attached = await launchPersistentBrowser(lane, {});
+            if (args.url && !isSafeInitialUrl(args.url))
+                return jsonResult({ ok: false, error: `refusing to open "${args.url}"`, lane });
+            const attached = await launchPersistentBrowser(lane, args.url ? { initialUrl: args.url } : {});
             return jsonResult({
                 ok: true,
                 alreadyRunning: true,
                 browser,
+                ...(attached.openedWindow ? { reopenedWindow: true, navigatedTo: args.url ?? null } : {}),
                 lane: { ...lane, browserPid: attached.pid, browserState: "active" },
                 dashboard: "PortPilot dashboard app (native; the user opens it from their desktop or with: paat dashboard)",
-                message: `${label} was already running with this lane's profile. Reusing it.`,
+                message: attached.openedWindow
+                    ? `${label} was running with this lane's profile but had no window. Opened a new one.`
+                    : `${label} was already running with this lane's profile. Reusing it.`,
             });
         }
         // Resolve launch mode: explicit `mode` wins, else the legacy `headless`
@@ -194,7 +199,7 @@ export function buildMcpServer() {
             return jsonResult({ ok: false, error: selected.error });
         try {
             const shown = await showMacBrowser(selected.lane, args.tab);
-            return jsonResult({ ok: shown, shown, ...(shown ? {} : { error: "macOS did not bring the browser to the front; ask the user to click its Dock icon" }) });
+            return jsonResult({ ok: shown, shown, ...(shown ? {} : { error: "macOS did not bring the browser to the front; it may be headless, or ask the user to click its Dock icon" }) });
         }
         catch (error) {
             return jsonResult({ ok: false, error: error instanceof Error ? error.message : String(error) });

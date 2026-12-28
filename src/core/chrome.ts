@@ -465,10 +465,10 @@ export async function launchChromeForLane(lane: Lane, opts: LaunchChromeOptions 
   const mode = opts.mode ?? DEFAULT_CHROME_MODE;
   const plan = buildLaunchPlan(lane, opts);
   await mkdir(plan.profileDir, { recursive: true });
-  if (opts.dryRun) {
-    return { binary: plan.binary, args: plan.args, spawned: false, mode };
-  }
   const quiet = quietMacPlan(plan, opts);
+  if (opts.dryRun) {
+    return { binary: plan.binary, args: quiet?.args ?? plan.args, spawned: false, mode, ...(quiet ? { windowUrl: quiet.windowUrl } : {}) };
+  }
   if (quiet) {
     await startMacAppQuietly(quiet.bundle, quiet.args);
     return { binary: plan.binary, args: quiet.args, spawned: true, mode, windowUrl: quiet.windowUrl };

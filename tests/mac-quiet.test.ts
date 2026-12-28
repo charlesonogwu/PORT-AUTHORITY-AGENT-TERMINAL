@@ -119,8 +119,24 @@ test("an agent's browser never comes to the front on macOS", { skip: chrome ? fa
         for (const open of (await call("page_tabs", { laneId })).tabs) await fetch(`http://127.0.0.1:${port}/json/close/${open.id}`);
         assert.equal((await call("page_newtab", { laneId, url: html("back") })).tab?.title, "back");
       });
-      await during("open again", () => call("open", { laneId, url: html("one") }));
+      await during("open again", async () => assert.equal((await call("open", { laneId, url: html("one") })).reopenedWindow, undefined));
+      await during("open with no window left", async () => {
+        for (const open of (await call("page_tabs", { laneId })).tabs) await fetch(`http://127.0.0.1:${port}/json/close/${open.id}`);
+        assert.equal((await call("open", { laneId, url: html("again") })).reopenedWindow, true);
+      });
+      assert.deepEqual((await call("page_tabs", { laneId })).tabs.map((tab: { title: string }) => tab.title), ["again"]);
       await during("close_browser", () => call("close_browser", { laneId }));
+    }
+    if (existsSync("/Applications/Firefox.app")) {
+      const opened = await during("open firefox", () => call("open", { owner: "claude", cwd: home, sessionId: "ff", browser: "firefox", mode: "visible", url: html("one") }));
+      const laneId = opened.lane?.id as string;
+      cleanups.push(() => call("close_browser", { laneId }).catch(() => {}));
+      assert.equal(opened.ok, true, JSON.stringify(opened));
+      browserPids.add(opened.pid as number);
+      const added = await during("firefox page_newtab", () => call("page_newtab", { laneId, url: html("two") }));
+      assert.equal(added.tab?.title, "two", JSON.stringify(added));
+      await during("firefox page_screenshot", () => call("page_screenshot", { laneId, tab: "two" }));
+      await during("close firefox", () => call("close_browser", { laneId }));
     }
   } finally {
     watching = false;

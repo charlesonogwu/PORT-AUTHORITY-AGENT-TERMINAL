@@ -6,7 +6,7 @@ import { adoptProfileLane, allocateLane, checkLane, findFreePort } from "../core
 import { Lane, isStale, laneBrowser, normalizeCwd, nowIso } from "../core/lane.js";
 import { AmbiguousLaneError, DEFAULT_PRUNE_AGE_MS, filterLanes, findLane, listLanes, markStaleLanes, pruneReleasedLanes, rememberLaneProfile, removeLane, resolveLaneSelector, setLaneStatus, touchLane, updateRegistry } from "../core/registry.js";
 import { scanPorts, hasSonar } from "../core/scanner.js";
-import { evaluateChromeAttach, launchChromeForLane, resolveChromeMode } from "../core/chrome.js";
+import { evaluateChromeAttach, isSafeInitialUrl, launchChromeForLane, resolveChromeMode } from "../core/chrome.js";
 import { assertModeSupported, browserLabel, launchBrowserForLane, normalizeBrowserKind } from "../core/browsers.js";
 import { openPageController, showMacBrowser } from "../core/pagecontrol.js";
 import { portpilotHome, profilesDir, registryPath } from "../core/paths.js";
@@ -424,8 +424,11 @@ async function cmdOpen(ctx: CliContext): Promise<void> {
     fail(ctx, `unsafe to launch ${label} on lane ${lane.id}: ${result.verdict.kind}. Run portpilot doctor for details.`, 3);
   }
   if (result.verdict.kind === "safe-attach") {
-    const attached = await launchPersistentBrowser(lane, {});
-    if (ctx.json) emit(ctx, { ok: true, alreadyRunning: true, browser, lane, pid: attached.pid });
+    const url = flagString(ctx.args, "url");
+    if (url && !isSafeInitialUrl(url)) fail(ctx, `refusing to open "${url}"`);
+    const attached = await launchPersistentBrowser(lane, url ? { initialUrl: url } : {});
+    if (ctx.json) emit(ctx, { ok: true, alreadyRunning: true, browser, lane, pid: attached.pid, ...(attached.openedWindow ? { reopenedWindow: true } : {}) });
+    else if (attached.openedWindow) ctx.stdout.write(`${label} was running on port ${lane.chromeDebugPort} without a window. Opened a new one.\n`);
     else ctx.stdout.write(`${label} already running on port ${lane.chromeDebugPort} with the matching profile. Reusing it.\n`);
     return;
   }

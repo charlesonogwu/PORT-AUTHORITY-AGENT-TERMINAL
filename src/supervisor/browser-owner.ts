@@ -17,6 +17,8 @@ export interface BrowserOwnerDependencies {
   launch(lane: Lane, request: SupervisorLaunchRequest): Promise<LaunchResult>;
   /** Open the first window of a browser that was started without one. */
   openWindow?(lane: Lane, url: string): Promise<void>;
+  /** Give a running browser a window if it has none. True if it opened one. */
+  ensureWindow?(lane: Lane, url?: string): Promise<boolean>;
   persist(lane: Lane): Promise<void>;
   close(lane: Lane): Promise<boolean>;
   verifyAttempts?: number;
@@ -132,7 +134,8 @@ export function createBrowserOwner(deps: BrowserOwnerDependencies): SupervisorHa
               startedAt: verdict.observation.processStartedAt,
               replaceStartedAt: true,
             }));
-            return { laneId: lane.id, ...(pid !== undefined ? { pid } : {}), reused: true };
+            const openedWindow = await deps.ensureWindow?.(lane, request.initialUrl);
+            return { laneId: lane.id, ...(pid !== undefined ? { pid } : {}), reused: true, ...(openedWindow ? { openedWindow } : {}) };
           }
           if (verdict.kind !== "safe-free") {
             const holder = describePortHolder(verdict);
