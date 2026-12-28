@@ -183,11 +183,11 @@ test("normalizeChromeMode accepts the three modes case-insensitively, rejects ju
 });
 
 test("modeLaunchArgs maps each mode to the right Chrome flags", () => {
-  assert.deepEqual(modeLaunchArgs("visible"), []);
+  assert.deepEqual(modeLaunchArgs("visible", "win32"), []);
   assert.deepEqual(modeLaunchArgs("headless"), ["--headless=new"]);
-  assert.deepEqual(modeLaunchArgs("background"), [...OFFSCREEN_WINDOW_ARGS]);
+  assert.deepEqual(modeLaunchArgs("background", "win32"), [...OFFSCREEN_WINDOW_ARGS]);
   // off-screen flags must actually push the window off the desktop
-  assert.ok(modeLaunchArgs("background").some((a) => a.includes("--window-position=-32000,-32000")));
+  assert.ok(modeLaunchArgs("background", "win32").some((a) => a.includes("--window-position=-32000,-32000")));
 });
 
 test("resolveChromeMode precedence: per-call > env > config > visible", () => {
@@ -207,6 +207,7 @@ test("buildLaunchPlan injects off-screen flags for background mode, URL still la
   const plan = buildLaunchPlan(laneWith(), {
     binaryPath: "/usr/bin/chrome",
     mode: "background",
+    platform: "win32",
     initialUrl: "https://example.com",
   });
   assert.ok(plan.args.includes("--window-position=-32000,-32000"));
@@ -224,8 +225,8 @@ test("buildLaunchPlan injects --headless=new for headless mode", () => {
 });
 
 test("buildLaunchPlan visible mode is unchanged (no mode flags) — regression guard", () => {
-  const visible = buildLaunchPlan(laneWith(), { binaryPath: "/usr/bin/chrome", mode: "visible" });
-  const omitted = buildLaunchPlan(laneWith(), { binaryPath: "/usr/bin/chrome" });
+  const visible = buildLaunchPlan(laneWith(), { binaryPath: "/usr/bin/chrome", mode: "visible", platform: "win32" });
+  const omitted = buildLaunchPlan(laneWith(), { binaryPath: "/usr/bin/chrome", platform: "win32" });
   assert.deepEqual(visible.args, omitted.args);
   assert.ok(!visible.args.some((a) => a.includes("--headless")));
   assert.ok(!visible.args.some((a) => a.includes("--window-position")));

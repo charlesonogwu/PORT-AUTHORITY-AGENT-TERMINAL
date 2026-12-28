@@ -5,7 +5,9 @@ import { portpilotHome } from "./paths.js";
 import { checkLane } from "./allocator.js";
 import { isSafeInitialUrl } from "./chrome.js";
 import { BidiClient } from "./bidi.js";
-import { CdpClient, CdpError, createCdpTab, listCdpPages } from "./cdp.js";
+import { closeAgentTab, closeLeftoverAgentTabs, rememberAgentTab, whileSwitching, withAgentTab } from "./agent-tabs.js";
+import { CdpClient, CdpError, activateCdpTab, createCdpTab, listCdpPages } from "./cdp.js";
+import { ensureMacWindow, frontmostMacPid, openQuietWindow, openTabBehind, showMacApp } from "./mac-app.js";
 import { clickExpr, evalWrapperExpr, fillExpr, metaExpr, textExpr } from "./pagejs.js";
 /**
  * The uniform page-control façade: ONE interface for driving a lane's
@@ -128,6 +130,10 @@ class BidiPageController {
         }
         return { id: ctx, url: "about:blank" };
     }
+    async closeTab() {
+        // Firefox tab ids change on every connection, so none can be proven to be an agent's.
+        return { closed: false, reason: "PortPilot can't tell which Firefox tabs an agent opened, so it doesn't close them" };
+    }
     async navigate(url, tabId) {
         assertNavigableUrl(url);
         const ctx = await this.resolveContext(tabId);
@@ -171,12 +177,16 @@ class BidiPageController {
 class CdpPageController {
     port;
     lane;
+    pid;
     browser;
     /** One attached client per target, opened lazily and reused. */
     clients = new Map();
-    constructor(port, lane, browser) {
+    constructor(port, lane, browser, 
+    /** Pid of the browser verified on the port. */
+    pid) {
         this.port = port;
         this.lane = lane;
+        this.pid = pid;
         this.browser = browser;
     }
     async resolveTarget(tabId) {
@@ -188,59 +198,73 @@ class CdpPageController {
         if (!page.webSocketDebuggerUrl) {
             throw new PageControlError(`tab ${page.id} has no webSocketDebuggerUrl — another client may hold its debugger`);
         }
-        return { id: page.id, wsUrl: page.webSocketDebuggerUrl };
+        return { ...page, webSocketDebuggerUrl: page.webSocketDebuggerUrl };
     }
-    async clientFor(tabId) {
+    /** Run one action on a tab, keeping its agent-tab record current. */
+    async onTab(tabId, kind, fn) {
         const target = await this.resolveTarget(tabId);
-        const existing = this.clients.get(target.id);
-        if (existing)
-            return existing;
-        const client = await CdpClient.connect(target.wsUrl);
-        this.clients.set(target.id, client);
-        return client;
+        let client = this.clients.get(target.id);
+        if (!client) {
+            client = await CdpClient.connect(target.webSocketDebuggerUrl);
+            this.clients.set(target.id, client);
+        }
+        const connected = client;
+        return withAgentTab(this.lane, target, kind, () => fn(connected), () => connected.requestedLoaderId);
     }
     async tabs() {
         const pages = await listCdpPages(this.port);
         return pages.map((p) => (p.title === undefined ? { id: p.id, url: p.url } : { id: p.id, url: p.url, title: p.title }));
     }
     async newTab(url) {
-        const target = await createCdpTab(this.port);
+        if (process.platform === "darwin")
+            await closeLeftoverAgentTabs(this.lane);
+        const target = await whileSwitching(this.lane, () => this.openTab());
+        await rememberAgentTab(this.lane, target.id);
         if (url) {
             const meta = await this.navigate(url, target.id);
             return { id: target.id, url: meta.url, title: meta.title };
         }
         return { id: target.id, url: target.url };
     }
+    /** On macOS, never take the user's screen: not with a new window, nor by switching tabs in a browser they are using. */
+    async openTab() {
+        if (process.platform === "darwin") {
+            if ((await listCdpPages(this.port)).length === 0)
+                return { id: await openQuietWindow(this.port, "about:blank"), url: "about:blank" };
+            const front = await frontmostMacPid();
+            if (front === undefined || front === this.pid)
+                return { id: await openTabBehind(this.port), url: "about:blank" };
+        }
+        return createCdpTab(this.port);
+    }
+    async closeTab(tabId) {
+        return closeAgentTab(this.lane, await this.resolveTarget(tabId));
+    }
     async navigate(url, tabId) {
         assertNavigableUrl(url);
-        const client = await this.clientFor(tabId);
-        await client.navigate(url);
-        const meta = (await client.evalJson(metaExpr()));
+        const meta = await this.onTab(tabId, "goto", async (client) => {
+            await client.navigate(url);
+            return (await client.evalJson(metaExpr()));
+        });
         return { url: meta.url, title: meta.title };
     }
     async evalExpression(expression, tabId) {
-        const client = await this.clientFor(tabId);
-        return client.evalJson(evalWrapperExpr(expression));
+        return this.onTab(tabId, "act", (client) => client.evalJson(evalWrapperExpr(expression)));
     }
     async evalIsolatedJson(expression, tabId) {
-        const client = await this.clientFor(tabId);
-        return client.evalJsonIsolated(expression, ISOLATED_WORLD);
+        return this.onTab(tabId, "act", (client) => client.evalJsonIsolated(expression, ISOLATED_WORLD));
     }
     async text(selector, tabId) {
-        const client = await this.clientFor(tabId);
-        return (await client.evalJson(textExpr(selector, TEXT_CAP_CHARS)));
+        return (await this.onTab(tabId, "read", (client) => client.evalJson(textExpr(selector, TEXT_CAP_CHARS))));
     }
     async click(selector, tabId) {
-        const client = await this.clientFor(tabId);
-        return (await client.evalJson(clickExpr(selector)));
+        return (await this.onTab(tabId, "act", (client) => client.evalJson(clickExpr(selector))));
     }
     async fill(selector, value, tabId) {
-        const client = await this.clientFor(tabId);
-        return (await client.evalJson(fillExpr(selector, value)));
+        return (await this.onTab(tabId, "act", (client) => client.evalJson(fillExpr(selector, value))));
     }
     async screenshot(outFile, tabId) {
-        const client = await this.clientFor(tabId);
-        const b64 = await client.screenshot();
+        const b64 = await this.onTab(tabId, "read", (client) => client.screenshot());
         const path = outFile ?? (await defaultShotPath(this.lane));
         const buf = Buffer.from(b64, "base64");
         await saveShot(path, buf);
@@ -274,11 +298,45 @@ export async function openPageController(lane) {
         return new BidiPageController(client, lane);
     }
     try {
-        return new CdpPageController(port, lane, browser);
+        return new CdpPageController(port, lane, browser, check.verdict.observation.pid);
     }
     catch (err) {
         if (err instanceof CdpError)
             throw new PageControlError(err.message);
         throw err;
     }
+}
+/** Bring a lane's browser to the front on macOS, because the user has to do something in it. */
+export async function showMacBrowser(lane, tabRef) {
+    if (process.platform !== "darwin")
+        throw new PageControlError("showing a browser on purpose is only needed on macOS; here its window is already on the desktop");
+    const { verdict } = await checkLane(lane);
+    if (verdict.kind !== "safe-attach" || !verdict.observation.pid) {
+        throw new PageControlError(`lane ${lane.id} has no browser of its own running (${verdict.kind}). Open it first.`);
+    }
+    const port = lane.chromeDebugPort;
+    if (laneBrowser(lane) === "firefox") {
+        if (tabRef) {
+            const client = await BidiClient.connect(port);
+            const page = new BidiPageController(client, lane);
+            try {
+                await client.activateContext(pickTab(await page.tabs(), tabRef).id);
+            }
+            finally {
+                await page.close();
+            }
+        }
+    }
+    else {
+        if (!(await ensureMacWindow(lane)) && tabRef)
+            await activateCdpTab(port, pickTab(await listCdpPages(port), tabRef).id);
+    }
+    return showMacApp(verdict.observation.pid);
+}
+/** Close leftover agent tabs on macOS; see closeLeftoverAgentTabs. Other systems keep every tab. */
+export async function tidyMacTabs(lane, options = {}) {
+    if (process.platform !== "darwin" || laneBrowser(lane) === "firefox")
+        return 0;
+    const verdict = await checkLane(lane).then((check) => check.verdict, () => undefined);
+    return verdict?.kind === "safe-attach" ? closeLeftoverAgentTabs(lane, options) : 0;
 }

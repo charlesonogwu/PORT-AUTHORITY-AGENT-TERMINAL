@@ -4,12 +4,12 @@ import { z } from "zod";
 import { adoptProfileLane, allocateLane, checkLane, findFreePort } from "../core/allocator.js";
 import { AmbiguousLaneError, filterLanes, listLanes, markStaleLanes, rememberLaneProfile, removeLane, resolveLaneSelector, setLaneStatus, touchLane } from "../core/registry.js";
 import { hasSonar, scanPorts } from "../core/scanner.js";
-import { evaluateChromeAttach, launchChromeForLane, resolveChromeMode } from "../core/chrome.js";
+import { evaluateChromeAttach, isSafeInitialUrl, launchChromeForLane, resolveChromeMode } from "../core/chrome.js";
 import { assertModeSupported, browserLabel, describePortHolder, launchBrowserForLane, normalizeBrowserKind } from "../core/browsers.js";
 import { loadConfig } from "../core/config.js";
 import { portpilotHome, profilesDir } from "../core/paths.js";
 import { isStale, laneBrowser, normalizeCwd } from "../core/lane.js";
-import { PageControlError, openPageController } from "../core/pagecontrol.js";
+import { PageControlError, openPageController, showMacBrowser, tidyMacTabs } from "../core/pagecontrol.js";
 import { createSupervisorClient } from "../supervisor/client.js";
 import { launchPersistentBrowser } from "../supervisor/routing.js";
 import { rememberSavedLogin, findSavedLogins } from "../core/saved-logins.js";
@@ -68,6 +68,8 @@ export function buildMcpServer() {
             "and never steals focus — best for non-interactive CDP automation that only reads/clicks. " +
             "mode='headless' opens no window at all (lower footprint, but many sites like eBay block it). " +
             "mode='visible' (default) shows the window for manual steps (login, captcha). " +
+            "ON macOS every window opens behind the user's and never takes the screen or keyboard: call show_browser when the user has to do " +
+            "something in it. mode='background' there is a normal window behind theirs, not an off-screen one. " +
             "BACKGROUND CONTRACT: when a lane is in background mode, your CDP client must NOT call " +
             "Page.bringToFront() and must NOT call Browser.setWindowBounds with on-screen coordinates — both " +
             "re-raise the window onto the user's desktop and defeat the off-screen placement.",
@@ -133,14 +135,21 @@ export function buildMcpServer() {
         }
         // Already running our browser with the matching profile?
         if (result.verdict.kind === "safe-attach") {
-            const attached = await launchPersistentBrowser(lane, {});
+            if (args.url && !isSafeInitialUrl(args.url))
+                return jsonResult({ ok: false, error: `refusing to open "${args.url}"`, lane });
+            const attached = await launchPersistentBrowser(lane, args.url ? { initialUrl: args.url } : {});
+            const closedLeftoverTabs = await tidyMacTabs(lane);
             return jsonResult({
                 ok: true,
                 alreadyRunning: true,
                 browser,
+                ...(attached.openedWindow ? { reopenedWindow: true, navigatedTo: args.url ?? null } : {}),
+                ...(closedLeftoverTabs ? { closedLeftoverTabs } : {}),
                 lane: { ...lane, browserPid: attached.pid, browserState: "active" },
                 dashboard: "PortPilot dashboard app (native; the user opens it from their desktop or with: paat dashboard)",
-                message: `${label} was already running with this lane's profile. Reusing it.`,
+                message: attached.openedWindow
+                    ? `${label} was running with this lane's profile but had no window. Opened a new one.`
+                    : `${label} was already running with this lane's profile. Reusing it.`,
             });
         }
         // Resolve launch mode: explicit `mode` wins, else the legacy `headless`
@@ -173,6 +182,30 @@ export function buildMcpServer() {
                 ? { note: "Firefox lane: debug port serves WebDriver BiDi (ws://127.0.0.1:" + lane.chromeDebugPort + "/session), not Chrome CDP. Drive it with the page_* tools (page_goto/page_text/page_eval/page_click/page_fill/page_screenshot) — they speak BiDi for you." }
                 : {}),
         });
+    });
+    server.registerTool("show_browser", {
+        title: "Bring a lane's browser to the front (macOS)",
+        description: "Put one lane's browser in front of the user, on purpose. On macOS PortPilot browsers open and work behind the user's windows. " +
+            "Call this ONLY when the user must do something in the browser themselves (sign in, solve a captcha, approve) or asked to see it: " +
+            "it takes over their screen and keyboard, even from a full-screen app. Never call it just to work on a page.",
+        inputSchema: {
+            laneId: exactLaneId,
+            owner: optionalOwner,
+            cwd: optionalCwd,
+            sessionId: z.string().optional(),
+            tab: z.string().optional().describe("Tab to show: an id, index or url/title substring from page_tabs. Omit for the one already showing."),
+        },
+    }, async (args) => {
+        const selected = await resolveToolLane(args);
+        if (!selected.lane)
+            return jsonResult({ ok: false, error: selected.error });
+        try {
+            const shown = await showMacBrowser(selected.lane, args.tab);
+            return jsonResult({ ok: shown, shown, ...(shown ? {} : { error: "macOS did not bring the browser to the front; it may be headless, or ask the user to click its Dock icon" }) });
+        }
+        catch (error) {
+            return jsonResult({ ok: false, error: error instanceof Error ? error.message : String(error) });
+        }
     });
     server.registerTool("close_browser", {
         title: "Explicitly close one persistent lane browser",
@@ -363,7 +396,7 @@ export function buildMcpServer() {
     });
     server.registerTool("release_lane", {
         title: "Release lane",
-        description: "Mark a lane as released. Does not kill processes. Set remove=true to delete the entry entirely.",
+        description: "Mark a lane as released. Does not kill processes. Set remove=true to delete the entry entirely. On macOS it also closes tabs you opened with page_newtab that were never the one showing. Most tabs were, so close yours with page_closetab first.",
         inputSchema: {
             laneId: exactLaneId,
             owner: optionalOwner,
@@ -376,12 +409,14 @@ export function buildMcpServer() {
         if (!selected.lane)
             return jsonResult({ ok: false, error: selected.error });
         const lane = selected.lane;
+        const closedLeftoverTabs = await tidyMacTabs(lane, { finished: true });
+        const tidied = closedLeftoverTabs ? { closedLeftoverTabs } : {};
         if (args.remove) {
             await removeLane(lane.id);
-            return jsonResult({ ok: true, removed: true, laneId: lane.id });
+            return jsonResult({ ok: true, removed: true, laneId: lane.id, ...tidied });
         }
         const updated = await setLaneStatus(lane.id, "released");
-        return jsonResult({ ok: true, released: true, lane: updated });
+        return jsonResult({ ok: true, released: true, lane: updated, ...tidied });
     });
     server.registerTool("find_free_lane", {
         title: "Find free port",
@@ -428,7 +463,7 @@ export function buildMcpServer() {
         }
         if (result.verdict.kind === "safe-attach") {
             const attached = await launchPersistentBrowser(lane, {});
-            return jsonResult({ ok: true, attached: true, lane, pid: attached.pid, message: "Chrome already running with the matching profile; attach instead of launching." });
+            return jsonResult({ ok: true, attached: true, lane, pid: attached.pid, ...(attached.openedWindow ? { reopenedWindow: true } : {}), message: "Chrome already running with the matching profile; attach instead of launching." });
         }
         const cfg = await loadConfig();
         const mode = resolveChromeMode(args.mode, cfg.chromeMode);
@@ -487,7 +522,7 @@ export function buildMcpServer() {
         }
         if (result.verdict.kind === "safe-attach") {
             const attached = await launchPersistentBrowser(lane, {});
-            return jsonResult({ ok: true, attached: true, browser, lane, pid: attached.pid, message: `${label} already running with the matching profile; attach instead of launching.` });
+            return jsonResult({ ok: true, attached: true, browser, lane, pid: attached.pid, ...(attached.openedWindow ? { reopenedWindow: true } : {}), message: `${label} already running with the matching profile; attach instead of launching.` });
         }
         const cfg = await loadConfig();
         const mode = resolveChromeMode(args.mode, cfg.chromeMode);
@@ -564,7 +599,8 @@ export function buildMcpServer() {
             "PREFER THIS over reserving extra lanes with new sessionIds when you need several pages in the same project: a tab costs " +
             "~100-200 MB, while every extra lane is a WHOLE separate browser (~0.5-1.5 GB of RAM). Drive each tab independently via the " +
             "'tab' argument of the other page_* tools — on chrome/edge the returned tab id stays valid across calls; on firefox BiDi ids " +
-            "are per-call, so address tabs by 0-based index ('1') or a url/title substring instead. Works on all lane browsers.",
+            "are per-call, so address tabs by 0-based index ('1') or a url/title substring instead. Works on all lane browsers. " +
+            "Close each tab with page_closetab once you no longer need it.",
         inputSchema: {
             laneId: pageToolTarget.laneId,
             owner: pageToolTarget.owner,
@@ -573,6 +609,14 @@ export function buildMcpServer() {
             url: z.string().optional().describe("Optional http/https/about/file/data URL to open in the new tab (waits for load)."),
         },
     }, async (args) => withPage(args, async (page) => ({ tab: await page.newTab(args.url) })));
+    server.registerTool("page_closetab", {
+        title: "Close a tab you opened with page_newtab",
+        description: "Close one tab when you are done with it. Only closes tabs an agent opened with page_newtab: a tab the user opened, or clicked or " +
+            "typed in, stays open and the result is {closed:false, reason}. So does a showing tab whose page changed by a click rather than " +
+            "page_goto, because PortPilot can't tell whose click it was. Leave a tab open if the user asked to see it. Never closes the " +
+            "browser's last tab (use close_browser). Chrome and Edge only.",
+        inputSchema: { ...pageToolTarget, tab: z.string().min(1).describe("The tab to close: the id page_newtab returned, or an index or url/title substring from page_tabs.") },
+    }, async (args) => withPage(args, async (page) => ({ result: await page.closeTab(args.tab) })));
     server.registerTool("page_goto", {
         title: "Navigate a lane's browser tab and wait for the load to finish",
         description: "Navigate the lane's browser to a URL and wait until the document load completes, then return the final url + title as confirmation. " +

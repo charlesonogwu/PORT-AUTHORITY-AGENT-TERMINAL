@@ -98,7 +98,8 @@ export function createBrowserOwner(deps) {
                             startedAt: verdict.observation.processStartedAt,
                             replaceStartedAt: true,
                         }));
-                        return { laneId: lane.id, ...(pid !== undefined ? { pid } : {}), reused: true };
+                        const openedWindow = await deps.ensureWindow?.(lane, request.initialUrl);
+                        return { laneId: lane.id, ...(pid !== undefined ? { pid } : {}), reused: true, ...(openedWindow ? { openedWindow } : {}) };
                     }
                     if (verdict.kind !== "safe-free") {
                         const holder = describePortHolder(verdict);
@@ -135,6 +136,9 @@ export function createBrowserOwner(deps) {
                         throw new Error(`launched browser pid mismatch: spawned ${result.pid}, observed ${verifiedPid}`);
                     }
                     const pid = verifiedPid ?? result.pid;
+                    spawnedPid = pid;
+                    if (result.windowUrl !== undefined)
+                        await deps.openWindow?.(lane, result.windowUrl);
                     await deps.persist(withIdentity(lane, {
                         supervisorId: deps.supervisorId,
                         state: "active",

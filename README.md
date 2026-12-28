@@ -125,7 +125,8 @@ Restart the app and the agent has these tools:
 - **Page control** — drive the lane's browser through one uniform interface,
   whatever the backend: `page_tabs`, `page_goto` (navigate + wait for load),
   `page_eval` (JS expression → JSON value), `page_text`, `page_click`,
-  `page_fill`, `page_screenshot`. Chrome/Edge are driven over CDP, Firefox
+  `page_fill`, `page_screenshot`, `page_newtab`, `page_closetab` (only tabs an
+  agent opened and nobody else used). Chrome/Edge are driven over CDP, Firefox
   over WebDriver BiDi — the tools hide the difference. Page control only ever
   touches the lane's own browser (safe-attach verdict required), never your
   personal one.
@@ -230,6 +231,13 @@ directly; for firefox, use the `page_*` tools — they speak BiDi for you.
 | `background` | **Real headed browser rendered fully off-screen.** Never appears on a monitor, never steals focus | Non-interactive read/click automation. Same cookies, extensions, and anti-bot fingerprint as a normal browser. Chrome/Edge only. |
 | `headless` | No window (`--headless=new`; `-headless` on Firefox) | Lowest footprint, but many sites detect and block headless browsers. |
 
+On macOS every mode is quiet: windows open behind yours and never take the
+screen or keyboard, and `background` is a normal window behind yours (macOS
+doesn't keep windows off-screen). When you need to act in the browser, the agent
+brings it to the front with `show_browser`, or run `portpilot page show`.
+The exception is a browser set through `PORTPILOT_CHROME_BIN` that isn't inside an
+`.app`: macOS can only start apps in the background.
+
 Set a machine-wide default with `chromeMode` in `~/.portpilot/config.json` or the
 `PORTPILOT_CHROME_MODE` env var. Precedence: **per-call `mode` > env var > config
 > `visible`**.
@@ -277,7 +285,8 @@ How to use it:
 2. Drive the page. Two options:
    - PortPilot's page_* tools work on EVERY backend: page_goto (navigate +
      wait), page_eval (run a JS expression, get JSON back), page_text,
-     page_click, page_fill, page_screenshot, page_tabs. For FIREFOX lanes
+     page_click, page_fill, page_screenshot, page_tabs, page_newtab. Close
+     tabs you opened with page_closetab when done. For FIREFOX lanes
      these are the way — the debug port speaks WebDriver BiDi, not CDP.
    - For chrome/edge lanes you may instead connect your own CDP client
      (puppeteer-core browserURL, Playwright connectOverCDP) to
@@ -294,7 +303,7 @@ How to use it:
 No PortPilot MCP tools in this agent? Use the CLI instead:
    paat open --owner <you> --cwd "<path>" --browser chrome --mode background
    paat page goto --owner <you> --cwd "<path>" --url https://example.com
-then drive it with `paat page <tabs|goto|eval|text|click|fill|screenshot>`.
+then drive it with `paat page <tabs|newtab|closetab|goto|eval|text|click|fill|screenshot>`.
 `paat dashboard` opens the live view.
 ```
 

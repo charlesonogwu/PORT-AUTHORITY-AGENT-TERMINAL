@@ -18,6 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS: agent browsers no longer come to the front, switch the Space or take
+  the keyboard. Chrome activates itself when it starts with a window, so
+  PortPilot now starts it without one and opens the window in the background;
+  Firefox starts in the background too. `mode="background"` put a window in the
+  top left corner on macOS; it is now a normal window behind the user's.
+- macOS: `open` opens a new window when the session's Chrome or Edge is running
+  without one. Closing the last window on a Mac doesn't quit the browser, so `open` used
+  to report success with nothing on screen.
+- macOS: the new `show_browser` tool (`portpilot page show`) brings a browser
+  to the front on purpose, for when the user has to sign in or approve something.
+
 ### Security
 
 - Vault sign-in: a login saved for a host that rents out subdomains, such as
@@ -35,6 +48,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same minor version as the Rust side, which the build requires.
 
 ### Added
+
+- macOS: each session's Chrome window has its own colour and its own place on
+  screen. Before, every session opened at the same spot and looked like one
+  window. Applies the next time a session's browser starts; saved sign-ins are
+  not touched.
+- `page_closetab` (MCP) and `portpilot page closetab`: close a tab opened with
+  `page_newtab`. Tabs a person opened, clicked or typed in stay open, and so does a
+  showing tab whose page changed by a click instead of `page_goto`.
+- macOS: agent tabs left behind are closed when the agent releases its lane, or
+  after 30 idle minutes the next time the lane is used, but only tabs that were
+  never the one showing in a window. A tab that was showing may have been read,
+  so it stays open until its agent closes it with `page_closetab`.
 
 - Vault logins can list the projects they are used for, so agents can tell
   several accounts on one service apart. New MCP tool `vault_link_project` and

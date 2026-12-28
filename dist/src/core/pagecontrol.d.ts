@@ -1,4 +1,5 @@
 import { BrowserKind, Lane } from "./lane.js";
+import { type CloseTabResult } from "./agent-tabs.js";
 /**
  * The uniform page-control façade: ONE interface for driving a lane's
  * browser, routed to WebDriver BiDi (Firefox) or CDP (Chrome/Edge). This is
@@ -28,6 +29,8 @@ export interface PageController {
      *  alternative to reserving another lane — a tab costs ~100-200 MB, a whole
      *  extra lane costs ~0.5-1.5 GB). Navigates it when `url` is given. */
     newTab(url?: string): Promise<PageTab>;
+    /** Close a tab an agent opened. Refuses any other tab, and one a person has used. */
+    closeTab(tabId: string): Promise<CloseTabResult>;
     navigate(url: string, tabId?: string): Promise<{
         url: string;
         title: string;
@@ -76,3 +79,9 @@ export declare function saveShot(path: string, png: Buffer): Promise<void>;
  * the port must hold OUR browser with OUR profile (verdict safe-attach).
  */
 export declare function openPageController(lane: Lane): Promise<PageController>;
+/** Bring a lane's browser to the front on macOS, because the user has to do something in it. */
+export declare function showMacBrowser(lane: Lane, tabRef?: string): Promise<boolean>;
+/** Close leftover agent tabs on macOS; see closeLeftoverAgentTabs. Other systems keep every tab. */
+export declare function tidyMacTabs(lane: Lane, options?: {
+    finished?: boolean;
+}): Promise<number>;
