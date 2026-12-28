@@ -101,13 +101,20 @@ mod tests {
     }
 
 
-    /// Needs a throwaway browser with off-screen windows: set PAAT_TEST_PID to its pid.
+    /// Needs a throwaway browser: set PAAT_TEST_PID to its pid. Run it with
+    /// PAAT_TEST_HIDE=1, open a page with page_newtab, then run it without: every
+    /// window must be on-screen with a taskbar button. Takes the keyboard.
     #[cfg(target_os = "windows")]
     #[test]
     #[ignore]
-    fn brings_back_every_parked_window() {
+    fn unhide_brings_back_every_window() {
         let pid = std::env::var("PAAT_TEST_PID").unwrap().parse().unwrap();
-        super::win_focus::bring_back_parked(pid).unwrap();
+        let result = if std::env::var("PAAT_TEST_HIDE").is_ok() {
+            super::windows_hide(pid)
+        } else {
+            super::windows_unhide(pid, 1, 100, 100, 1300, 900)
+        };
+        assert_eq!(result["ok"], true, "{result}");
     }
 }
 
@@ -507,7 +514,9 @@ try {
         .replace("__RIGHT__", &right.to_string())
         .replace("__BOTTOM__", &bottom.to_string());
 
-    match run_powershell(&script).and_then(|_| win_focus::bring_back_parked(pid)) {
+    // Parked windows first: the script moves one on-screen, and it would then be
+    // skipped with its taskbar button still missing.
+    match win_focus::bring_back_parked(pid).and_then(|_| run_powershell(&script)) {
         Ok(_) => json!({ "ok": true, "pid": pid }),
         Err(e) => json!({ "ok": false, "pid": pid, "error": e }),
     }

@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFile, readdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { acquireLock, atomicWriteJson, renameWithRetry, withLock, LockError } from "../src/core/lockfile.js";
 import { withTempHome } from "./helpers.js";
 
@@ -49,6 +51,17 @@ test("withLock serializes concurrent updates", async () => {
     assert.equal(firstStart.endsWith("-start") && firstEnd.endsWith("-end"), true);
     assert.equal(secondStart.endsWith("-start") && secondEnd.endsWith("-end"), true);
     assert.notEqual(firstStart, secondStart);
+  });
+});
+
+test("processes fighting over one lock all get their turn", async () => {
+  await withTempHome(async (dir) => {
+    const lockfile = new URL("../src/core/lockfile.js", import.meta.url).href;
+    const script = `const { withLock } = await import(${JSON.stringify(lockfile)});
+      for (let i = 0; i < 60; i++) await withLock("busy.lock", async () => {}, { retryMs: 1, timeoutMs: 30000 });`;
+    const run = promisify(execFile);
+    // Windows used to fail some with EPERM, while the last holder's file was being deleted.
+    await Promise.all([1, 2, 3, 4].map(() => run(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, windowsHide: true })));
   });
 });
 
