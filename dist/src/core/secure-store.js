@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { platform } from "node:os";
+import { systemProgram } from "./system-program.js";
 export class SecretStoreError extends Error {
     constructor(message) {
         super(message);
@@ -77,14 +78,14 @@ export function dpapiSecretStore(path) {
             const blob = await readIfPresent(path);
             if (!blob)
                 return undefined;
-            const r = await runWithInput("powershell.exe", [...POWERSHELL_ARGS, DPAPI_UNPROTECT], blob);
+            const r = await runWithInput(systemProgram("powershell.exe"), [...POWERSHELL_ARGS, DPAPI_UNPROTECT], blob);
             if (r.code !== 0)
                 throw new SecretStoreError("Windows could not decrypt the saved vault session (DPAPI)");
             // Output is base64 so PowerShell's console encoding can't alter the bytes.
             return Buffer.from(r.stdout.trim(), "base64").toString("utf8");
         },
         async set(value) {
-            const r = await runWithInput("powershell.exe", [...POWERSHELL_ARGS, DPAPI_PROTECT], value);
+            const r = await runWithInput(systemProgram("powershell.exe"), [...POWERSHELL_ARGS, DPAPI_PROTECT], value);
             if (r.code !== 0 || !r.stdout.trim())
                 throw new SecretStoreError("Windows could not encrypt the vault session (DPAPI)");
             await writePrivate(path, r.stdout.trim());

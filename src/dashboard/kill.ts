@@ -18,6 +18,7 @@ import { setLaneStatus, listLanes } from "../core/registry.js";
 import { scanPorts } from "../core/scanner.js";
 import { extractUserDataDir, isChromeProcess } from "../core/chrome.js";
 import { normalizeCwd } from "../core/lane.js";
+import { systemProgram } from "../core/system-program.js";
 
 export interface KillResult {
   ok: boolean;
@@ -35,7 +36,7 @@ function killWindowsTree(pid: number): { ok: boolean; stderr: string } {
   // /T = whole process tree (Chrome spawns many helper processes).
   // /F = force, no graceful shutdown — necessary because Chrome doesn't
   //      respond to SIGTERM equivalent on Windows in a useful timeframe.
-  const r = spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
+  const r = spawnSync(systemProgram("taskkill.exe"), ["/PID", String(pid), "/T", "/F"], {
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });

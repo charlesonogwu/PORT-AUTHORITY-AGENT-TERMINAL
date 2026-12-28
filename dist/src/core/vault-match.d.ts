@@ -14,6 +14,8 @@ export interface VaultItem {
     id: string;
     name: string;
     folderId: string | null;
+    /** Bitwarden's "master password re-prompt". */
+    reprompt?: boolean;
     uris: VaultUri[];
 }
 export interface VaultFolder {
@@ -69,5 +71,5 @@ export declare function ruleAllows(rule: LoginRule, page: {
 }): boolean;
 /** May a login with these rules be typed into the page at `pageUrl`? */
 export declare function urlAllowed(pageUrl: string, rules: LoginRule[]): boolean;
-/** True when the item sits in Ask first, a folder nested in it, or a folder this computer can't see. */
+/** True when the item asks for the master password again, or sits in Ask first, a folder nested in it, or a folder this computer can't see. */
 export declare function needsConfirmation(item: VaultItem, folders: VaultFolder[]): boolean;

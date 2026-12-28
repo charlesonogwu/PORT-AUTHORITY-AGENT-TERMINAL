@@ -3,6 +3,7 @@ import { evaluateBrowserAttach } from "../core/browsers.js";
 import type { Lane } from "../core/lane.js";
 import { confirmObservations, type PortTruthDependencies } from "../core/port-truth.js";
 import { scanNative, type ScanResult } from "../core/scanner.js";
+import { systemProgram } from "../core/system-program.js";
 
 export interface CloseBrowserDependencies {
   scan?: () => Promise<ScanResult>;
@@ -13,7 +14,7 @@ export interface CloseBrowserDependencies {
 
 async function terminateTree(pid: number): Promise<void> {
   if (process.platform === "win32") {
-    const result = spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
+    const result = spawnSync(systemProgram("taskkill.exe"), ["/PID", String(pid), "/T", "/F"], {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });

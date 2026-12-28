@@ -157,6 +157,35 @@ test("an explicit password selector must point at a password field", () => {
   assert.equal(visible._value, "");
 });
 
+test("a field given by selector may be read-only until it gets the focus", () => {
+  const pass = new FakeInput({ id: "p", type: "password" });
+  pass.readOnly = true;
+  assert.equal(fill("https://amazon.com/", [pass], { passwordSelector: "#p" }).code, "field_not_usable");
+  pass.focus = () => { pass.readOnly = false; };
+  assert.equal(fill("https://amazon.com/", [pass], { passwordSelector: "#p" }).ok, true);
+  assert.equal(pass._value, SECRET);
+});
+
+test("a password field that turns into a text field on focus gets nothing", () => {
+  const pass = new FakeInput({ id: "p", type: "password" });
+  pass.focus = () => { pass.getAttribute = () => "text"; };
+  for (const extra of [{}, { passwordSelector: "#p" }]) assert.equal(fill("https://amazon.com/", [pass], extra).code, "not_a_password_field");
+  assert.equal(pass._value, "");
+});
+
+test("a field given by selector must be visible, editable and of the right kind", () => {
+  const hiddenPass = new FakeInput({ id: "p", type: "password", hidden: true });
+  assert.deepEqual(fill("https://amazon.com/", [hiddenPass], { passwordSelector: "#p" }), { ok: false, code: "field_not_usable", field: "password" });
+  assert.equal(hiddenPass._value, "");
+  const pass = new FakeInput({ id: "ok", type: "password" });
+  for (const wrong of [new FakeInput({ id: "u", hidden: true }), new FakeInput({ id: "u", disabled: true }), new FakeInput({ id: "u", type: "password" })]) {
+    assert.deepEqual(fill("https://amazon.com/", [pass, wrong], { usernameSelector: "#u" }), { ok: false, code: "field_not_usable", field: "username" });
+    assert.equal(wrong._value + pass._value, "", "nothing is typed when one field is refused");
+  }
+  const div = Object.assign(new FakeInput({ id: "d", type: "password" }), { tagName: "DIV" });
+  assert.deepEqual(fill("https://amazon.com/", [div], { passwordSelector: "#d" }), { ok: false, code: "not_a_password_field" });
+});
+
 test("an explicit selector that matches nothing is reported", () => {
   const pass = new FakeInput({ type: "password" });
   assert.deepEqual(fill("https://amazon.com/", [pass], { usernameSelector: "#missing" }), { ok: false, code: "selector_not_found", field: "username" });

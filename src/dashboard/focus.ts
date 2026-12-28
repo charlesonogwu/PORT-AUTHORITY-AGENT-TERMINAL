@@ -59,6 +59,7 @@ import { spawn } from "node:child_process";
 import process from "node:process";
 import { scanPorts } from "../core/scanner.js";
 import { isChromeProcess } from "../core/chrome.js";
+import { systemProgram } from "../core/system-program.js";
 
 export interface FocusResult {
   ok: boolean;
@@ -142,7 +143,7 @@ function runPowerShell(script: string, timeoutMs: number): Promise<{ ok: boolean
     let stdout = "";
     let stderr = "";
     const child = spawn(
-      "powershell.exe",
+      systemProgram("powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-Command", script],
       { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
     );

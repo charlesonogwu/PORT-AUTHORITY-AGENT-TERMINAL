@@ -39,6 +39,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Vault sign-in: a login saved for a host that rents out subdomains, such as
+  `wordpress.com` or `myshopify.com`, is no longer typed into its customers'
+  subdomains. A login saved for one of those subdomains works as before.
+- Windows: programs are never started from the current folder. Given only a name,
+  Windows looks there first, so a project holding its own `powershell.exe`,
+  `sonar.exe` or `node.exe` could have run it and read the vault session key.
+- Vault sign-in: logins set in Bitwarden to ask for the master password again need
+  the user's yes each time, like those in "Ask first".
+- Vault sign-in: fields given by selector must be visible, editable inputs too.
+- `page_screenshot` only writes `.png` files and never replaces another kind of
+  file.
+- CI and publishing use fixed versions of GitHub Actions, and CI runs with
+  read-only access and without package install scripts.
 - Update dependencies with known vulnerabilities. In the published package:
   cross-spawn (command injection on Windows, critical) and hono. Build tools and
   the dashboard: vite, sharp, esbuild, semver and several Rust crates. The

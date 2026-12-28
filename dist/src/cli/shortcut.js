@@ -17,6 +17,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { bundledBinaryName, resolveBundledBinary, stagedBinaryDir, stagedBinaryName, stagedBinaryPath, } from "../dashboard/launch.js";
 import { portpilotHome } from "../core/paths.js";
+import { systemProgram } from "../core/system-program.js";
 export const DEFAULT_DASHBOARD_PORT = 7321; // legacy export; unused since 0.2.0
 export const SHORTCUT_FILENAME = "portpilot.lnk";
 /**
@@ -50,7 +51,7 @@ async function resolveDesktopFolder() {
         return shortcutPaths().desktop;
     }
     return new Promise((resolve) => {
-        const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('Desktop')"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+        const child = spawn(systemProgram("powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('Desktop')"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
         let stdout = "";
         child.stdout.on("data", (b) => { stdout += b.toString("utf8"); });
         child.on("error", () => resolve(shortcutPaths().desktop));
@@ -156,7 +157,7 @@ async function fileExists(p) {
 }
 function runPowerShell(script) {
     return new Promise((resolve) => {
-        const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+        const child = spawn(systemProgram("powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", script], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
         let stderr = "";
         child.stderr.on("data", (b) => { stderr += b.toString("utf8"); });
         child.on("error", () => resolve({ ok: false, stderr: "spawn failed" }));
@@ -251,7 +252,7 @@ async function startMenuFolder() {
     if (process.platform !== "win32")
         return "";
     return new Promise((resolve) => {
-        const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('Programs')"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+        const child = spawn(systemProgram("powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('Programs')"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
         let stdout = "";
         child.stdout.on("data", (b) => { stdout += b.toString("utf8"); });
         child.on("error", () => resolve(""));

@@ -114,6 +114,7 @@ function toFullItem(raw) {
         name: raw.name,
         type: raw.type,
         folderId: raw.folderId ?? null,
+        reprompt: raw.reprompt === 1,
         uris,
         username: raw.login?.username ?? "",
         password: raw.login?.password ?? "",
@@ -263,7 +264,7 @@ async function findItem(session, name) {
     }
     return selection.item;
 }
-const PAGE_CODES = new Set(["site_mismatch", "no_login_fields", "selector_not_found", "not_a_password_field", "ambiguous_username_field"]);
+const PAGE_CODES = new Set(["site_mismatch", "no_login_fields", "selector_not_found", "not_a_password_field", "field_not_usable", "ambiguous_username_field"]);
 /** Run the fill in the page. Whatever goes wrong there is reported in fixed words. */
 async function typeLogin(page, input, tabId) {
     try {
@@ -287,7 +288,7 @@ export async function signInFromVault(page, input) {
     if (rules.length === 0)
         throw new VaultError("no_site", `"${item.name}" has no website PortPilot can use; add one in Bitwarden (regex and "never" match settings are not used)`);
     if (needsConfirmation(item, await loadFolders(session)) && input.userConfirmed !== true) {
-        throw new VaultError("needs_confirmation", `"${item.name}" is in the Ask first folder; ask the user, then retry with userConfirmed`);
+        throw new VaultError("needs_confirmation", `"${item.name}" needs the user's yes (it is in the Ask first folder, or asks for the master password again); ask the user, then retry with userConfirmed`);
     }
     const tab = pickTab(await page.tabs(), input.tab);
     if (!urlAllowed(tab.url, rules)) {
@@ -312,6 +313,7 @@ export async function signInFromVault(page, input) {
             no_login_fields: "no visible username or password field on this page; pass usernameSelector/passwordSelector if the form is unusual",
             selector_not_found: `the ${result?.field ?? "given"} selector matched nothing`,
             not_a_password_field: "passwordSelector must point at an <input type=\"password\">",
+            field_not_usable: `the ${result?.field ?? "given"} selector must point at a visible, editable text field`,
             ambiguous_username_field: "more than one field could be the username; pass usernameSelector",
         };
         throw new VaultError(code, why[code]);

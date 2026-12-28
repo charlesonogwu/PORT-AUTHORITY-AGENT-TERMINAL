@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { access, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { constants } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { platform } from "node:os";
 import { LockError, acquireLock, withLock } from "./lockfile.js";
 import { portpilotHome } from "./paths.js";
@@ -30,6 +30,7 @@ export type VaultErrorCode =
   | "ambiguous_item"
   | "not_a_login"
   | "no_site"
+  | "field_not_usable"
   | "needs_confirmation"
   | "site_mismatch"
   | "no_login_fields"
@@ -100,7 +101,7 @@ export async function resolveBw(): Promise<BwCommand | undefined> {
   const override = process.env.PORTPILOT_BW?.trim();
   const candidates = override
     ? [override]
-    : (process.env.PATH ?? "").split(delimiter).filter(Boolean)
+    : (process.env.PATH ?? "").split(delimiter).filter((dir) => isAbsolute(dir)) // a relative one would be inside the project
       .flatMap(dir => (platform() === "win32" ? ["bw.exe", "bw.cmd"] : ["bw"]).map(name => join(dir, name)));
   let sawSnap = false;
   for (const path of candidates) {

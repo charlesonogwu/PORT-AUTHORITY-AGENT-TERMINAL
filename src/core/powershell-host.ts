@@ -2,6 +2,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { systemProgram } from "./system-program.js";
 
 export interface PowerShellRunResult {
   stdout: string;
@@ -80,7 +81,7 @@ function completedResult(run: PendingRun): PowerShellRunResult | undefined {
 export function runPowerShellQuery(script: PowerShellQuery, timeoutMs: number, signal?: AbortSignal): Promise<PowerShellRunResult> {
   if (!QUERIES.includes(script)) return Promise.reject(new Error("Unknown PowerShell query"));
   return new Promise((resolve, reject) => {
-    const child = spawn("powershell.exe", [...POWERSHELL_ARGS, QUERY_FILE, "-Query", script], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, signal });
+    const child = spawn(systemProgram("powershell.exe"), [...POWERSHELL_ARGS, QUERY_FILE, "-Query", script], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, signal });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -143,7 +144,7 @@ export function createPersistentPowerShell(options: PersistentPowerShellOptions 
   };
 
   const start = (): ChildProcessWithoutNullStreams => {
-    const proc = spawn("powershell.exe", [...POWERSHELL_ARGS, sessionFile], {
+    const proc = spawn(systemProgram("powershell.exe"), [...POWERSHELL_ARGS, sessionFile], {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
