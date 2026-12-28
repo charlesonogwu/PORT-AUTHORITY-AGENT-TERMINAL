@@ -235,7 +235,9 @@ On macOS and Windows every mode is quiet: windows open behind yours and never
 take the screen or keyboard. On macOS `background` is a normal window behind
 yours too, because macOS doesn't keep windows off-screen. When you need to act in
 the browser, the agent brings it to the front with `show_browser`, or run
-`portpilot page show`. Firefox on Windows is not covered: it still opens on top.
+`portpilot page show`. On Windows each extra page an agent opens gets its own
+window instead of a tab, because Chrome takes the keyboard for a new tab. Firefox
+on Windows is not covered: it still opens on top.
 Nor, on macOS, is a browser set through `PORTPILOT_CHROME_BIN` that isn't inside
 an `.app`: macOS can only start apps in the background.
 

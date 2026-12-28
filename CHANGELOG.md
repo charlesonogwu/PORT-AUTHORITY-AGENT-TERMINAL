@@ -22,7 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Windows: Chrome and Edge no longer take the keyboard when an agent opens them.
   They start without a window, which then opens behind the user's windows, or
-  off-screen in `mode="background"`. They still quit when their last window
+  off-screen in `mode="background"`. `page_newtab` opens the page in its own window
+  the same way, because Chrome takes the keyboard for a new tab. They still quit when their last window
   closes. `show_browser` (`portpilot page show`) works on Windows too, and brings
   an off-screen browser onto the desktop and taskbar first. Firefox on Windows is unchanged.
 - macOS: agent browsers no longer come to the front, switch the Space or take

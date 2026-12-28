@@ -10,6 +10,8 @@ import { CdpClient, browserSocketUrl } from "../core/cdp.js";
 export const WINDOWLESS_START = "--no-startup-window";
 
 const GRACE_MS = 1_000;
+/** A busy browser can miss one answer; only this many in a row mean it is gone. */
+const TRIES = 3;
 const PAGES = [{ type: "page" }];
 
 /**
@@ -20,15 +22,20 @@ const PAGES = [{ type: "page" }];
  */
 export async function quitWithLastWindow(port: number, options: { signal?: AbortSignal; graceMs?: number } = {}): Promise<void> {
   const { signal, graceMs = GRACE_MS } = options;
-  const url = await browserSocketUrl(port);
   const pause = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms).unref(); });
-  while (!signal?.aborted) {
-    let client: CdpClient;
-    try {
-      client = await CdpClient.connect(url);
-    } catch {
-      return; // the browser is gone
+  const attempt = async <T>(get: () => Promise<T>): Promise<T | undefined> => {
+    for (let tries = 0; tries < TRIES && !signal?.aborted; tries++) {
+      if (tries > 0) await pause(graceMs);
+      try { return await get(); } catch { /* try again */ }
     }
+    return undefined;
+  };
+  const url = await attempt(() => browserSocketUrl(port));
+  if (!url) return;
+  while (!signal?.aborted) {
+    const client = await attempt(() => CdpClient.connect(url));
+    if (!client) return;
+    if (signal?.aborted) return client.close();
     const stop = (): void => client.close();
     signal?.addEventListener("abort", stop, { once: true });
     try {

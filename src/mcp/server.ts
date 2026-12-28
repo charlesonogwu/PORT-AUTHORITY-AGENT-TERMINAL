@@ -696,6 +696,7 @@ export function buildMcpServer(): McpServer {
         "~100-200 MB, while every extra lane is a WHOLE separate browser (~0.5-1.5 GB of RAM). Drive each tab independently via the " +
         "'tab' argument of the other page_* tools — on chrome/edge the returned tab id stays valid across calls; on firefox BiDi ids " +
         "are per-call, so address tabs by 0-based index ('1') or a url/title substring instead. Works on all lane browsers. " +
+        "On Windows the tab opens as its own window behind the user's, so it doesn't take their keyboard. " +
         "Close each tab with page_closetab once you no longer need it.",
       inputSchema: {
         laneId: pageToolTarget.laneId,

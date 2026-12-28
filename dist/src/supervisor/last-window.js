@@ -7,6 +7,8 @@ import { CdpClient, browserSocketUrl } from "../core/cdp.js";
 /** Marks a browser that needs this. */
 export const WINDOWLESS_START = "--no-startup-window";
 const GRACE_MS = 1_000;
+/** A busy browser can miss one answer; only this many in a row mean it is gone. */
+const TRIES = 3;
 const PAGES = [{ type: "page" }];
 /**
  * Quit the browser on `port` once it has had no page for `graceMs`. Resolves
@@ -16,16 +18,27 @@ const PAGES = [{ type: "page" }];
  */
 export async function quitWithLastWindow(port, options = {}) {
     const { signal, graceMs = GRACE_MS } = options;
-    const url = await browserSocketUrl(port);
     const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); });
+    const attempt = async (get) => {
+        for (let tries = 0; tries < TRIES && !signal?.aborted; tries++) {
+            if (tries > 0)
+                await pause(graceMs);
+            try {
+                return await get();
+            }
+            catch { /* try again */ }
+        }
+        return undefined;
+    };
+    const url = await attempt(() => browserSocketUrl(port));
+    if (!url)
+        return;
     while (!signal?.aborted) {
-        let client;
-        try {
-            client = await CdpClient.connect(url);
-        }
-        catch {
-            return; // the browser is gone
-        }
+        const client = await attempt(() => CdpClient.connect(url));
+        if (!client)
+            return;
+        if (signal?.aborted)
+            return client.close();
         const stop = () => client.close();
         signal?.addEventListener("abort", stop, { once: true });
         try {

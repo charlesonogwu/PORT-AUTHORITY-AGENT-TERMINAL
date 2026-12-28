@@ -38,7 +38,7 @@ test("the window helper is packaged and takes nothing but a fixed action and a p
   const root = fileURLToPath(new URL("../../", import.meta.url));
   assert.ok(JSON.parse(await readFile(join(root, "package.json"), "utf8")).files.includes("scripts/window-quiet.ps1"));
   const script = await readFile(join(root, "scripts/window-quiet.ps1"), "utf8");
-  assert.match(script, /\[ValidateSet\('behind', 'hide', 'show'\)\]\[string\]\$Action/);
+  assert.match(script, /\[ValidateSet\('behind', 'unlist', 'list'\)\]\[string\]\$Action/);
   assert.match(script, /\[Parameter\(Mandatory = \$true\)\]\[ValidateRange\(1, 2147483647\)\]\[int\]\$ProcessId/);
   assert.doesNotMatch(script, /Invoke-Expression|\biex\b|keybd_event|SetForegroundWindow/i);
 });
@@ -56,7 +56,7 @@ async function until(what: string, check: () => unknown, ms = 10_000): Promise<v
   assert.fail(`timed out waiting: ${what}`);
 }
 
-/** The real thing: agent tools on a throwaway Chrome, watching who has the keyboard. It never calls show_browser, which takes it. */
+/** The real thing: agent tools on a throwaway Chrome, watching who has the keyboard. */
 const chrome = process.platform === "win32" && existsSync(resolveChromeBinary()) ? resolveChromeBinary() : undefined;
 test("an agent's browser never takes the keyboard on Windows, and quits with its last window", { skip: chrome ? false : "needs Windows with Chrome", timeout: 120_000 }, async () => {
   const home = await mkdtemp(join(tmpdir(), "portpilot-focus-"));
@@ -112,11 +112,14 @@ test("an agent's browser never takes the keyboard on Windows, and quits with its
   assert.ok((await call("page_screenshot", { laneId: visible.laneId, tab: tab.id })).screenshot?.bytes > 0);
 
   // Chrome reopens the way its last window was, and a maximized one is the hardest to keep quiet.
-  const browser = await CdpClient.connect(await browserSocketUrl(visible.port));
-  const { windowId } = await browser.send("Browser.getWindowForTarget", { targetId: tab.id });
-  await browser.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "maximized" } });
-  browser.close();
-  await pause(500);
+  // Maximizing takes the keyboard, so don't do it on a computer someone is using.
+  if (process.env.CI) {
+    const browser = await CdpClient.connect(await browserSocketUrl(visible.port));
+    const { windowId } = await browser.send("Browser.getWindowForTarget", { targetId: tab.id });
+    await browser.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "maximized" } });
+    browser.close();
+    await pause(500);
+  }
   step = "one tab left";
   await fetch(`http://127.0.0.1:${visible.port}/json/close/${tab.id}`);
   await pause(2_000);
@@ -134,9 +137,21 @@ test("an agent's browser never takes the keyboard on Windows, and quits with its
   await until("a new supervisor picks the browser up", async () => !(await running(maximized.port)), 20_000);
 
   const background = await open("background");
+  const extra = (await call("page_newtab", { laneId: background.laneId, url: html("two") })).tab;
+  const asked = Date.now();
+  for (const tab of ["one", extra.id]) assert.ok((await call("page_screenshot", { laneId: background.laneId, tab })).screenshot?.bytes > 0);
+  assert.ok(Date.now() - asked < 8_000, `the first off-screen screenshots took ${Date.now() - asked} ms; a hidden window takes about 20 s`);
+  // Showing a browser takes the keyboard on purpose, so that is only tried on CI too.
+  if (process.env.CI) {
+    step = "show";
+    assert.equal((await call("show_browser", { laneId: background.laneId, tab: extra.id })).shown, true);
+    const focused = async (tab: string): Promise<unknown> => (await call("page_eval", { laneId: background.laneId, tab, expression: "[document.hasFocus(), screenX > -10000].join()" })).value;
+    await until("the asked page is in front, on the desktop", async () => (await focused(extra.id)) === "true,true");
+    assert.equal(await focused("one"), "false,true", "its other window is on the desktop too");
+  }
   await call("close_browser", { laneId: background.laneId });
   await pause(500);
   const stolen = [...new Set(front.filter((entry) => browserPids.has(entry.pid)).map((entry) => entry.step))];
-  // The test maximizes the window itself, which is what a user would do, so that step may take it.
-  assert.deepEqual(stolen.filter((name) => name !== "page tools"), [], "steps where the agent's browser had the keyboard");
+  // On CI these steps maximize the window, which is what a user would do, and show it.
+  assert.deepEqual(stolen.filter((name) => !process.env.CI || !["page tools", "show"].includes(name)), [], "steps where the agent's browser had the keyboard");
 });

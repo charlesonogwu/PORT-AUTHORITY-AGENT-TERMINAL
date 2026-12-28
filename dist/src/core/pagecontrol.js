@@ -8,7 +8,7 @@ import { BidiClient } from "./bidi.js";
 import { closeAgentTab, closeLeftoverAgentTabs, rememberAgentTab, whileSwitching, withAgentTab } from "./agent-tabs.js";
 import { CdpClient, CdpError, activateCdpTab, createCdpTab, listCdpPages } from "./cdp.js";
 import { ensureMacWindow, frontmostMacPid, openQuietWindow, openTabBehind, showMacApp } from "./mac-app.js";
-import { bringOnScreen, ensureWindowsWindow } from "./win-app.js";
+import { bringOnScreen, ensureWindowsWindow, openPageWindow } from "./win-app.js";
 import { focusChromeWindow } from "../dashboard/focus.js";
 import { clickExpr, evalWrapperExpr, fillExpr, metaExpr, textExpr } from "./pagejs.js";
 /**
@@ -211,10 +211,10 @@ class CdpPageController {
         }
         return { id: target.id, url: target.url };
     }
-    /** Never take the user's screen: not with a new window, nor (on macOS) by switching tabs in a browser they are using. */
+    /** Never take the user's screen or keyboard: not with a new window, nor by switching tabs in a browser they are using. */
     async openTab() {
-        if (process.platform === "win32" && (await listCdpPages(this.port)).length === 0)
-            return { id: await openQuietWindow(this.port, "about:blank"), url: "about:blank" };
+        if (process.platform === "win32")
+            return { id: await openPageWindow(this.port, this.pid), url: "about:blank" };
         if (process.platform === "darwin") {
             if ((await listCdpPages(this.port)).length === 0)
                 return { id: await openQuietWindow(this.port, "about:blank"), url: "about:blank" };
@@ -309,9 +309,9 @@ async function showWindowsBrowser(lane, tabRef) {
     const pages = await listCdpPages(port);
     const tab = tabRef ? pickTab(pages, tabRef) : pages[0];
     if (tab) {
-        if (tabRef)
-            await activateCdpTab(port, tab.id);
-        await bringOnScreen(port, tab.id, verdict.observation.pid);
+        await bringOnScreen(port, verdict.observation.pid);
+        if (pages.length > 1)
+            await activateCdpTab(port, tab.id); // each page may have its own window
     }
     const shown = await focusChromeWindow(verdict.observation.pid);
     if (!shown.ok && shown.error)
