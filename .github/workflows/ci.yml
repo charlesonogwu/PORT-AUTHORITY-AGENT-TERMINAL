@@ -84,6 +84,15 @@ jobs:
             if [ -d "/Applications/$app.app" ]; then sudo xattr -dr com.apple.quarantine "/Applications/$app.app"; fi
           done
 
+      # A fresh runner has no app in use, and macOS then gives the front to whatever starts.
+      # The test about not taking the front needs someone's app to be there.
+      - name: Put an app in front, as on a Mac in use
+        if: runner.os == 'macOS'
+        run: |
+          open -a TextEdit README.md
+          sleep 5
+          lsappinfo info -only name "$(lsappinfo front)"
+
       - name: Unit + integration tests
         run: node --test --test-reporter=spec dist/tests/*.test.js
         shell: bash
