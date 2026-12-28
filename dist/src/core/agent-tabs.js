@@ -16,7 +16,8 @@ import { portpilotHome } from "./paths.js";
  *   - a new document, unless page_goto loaded it or an agent's click opened it in
  *     a hidden tab. In a visible tab a person's click looks the same as an
  *     agent's, so that tab is given up;
- *   - the tab being switched to or away from.
+ *   - the tab being switched to or away from. That includes PortPilot covering a
+ *     showing tab with a new one, because a person may have been reading it.
  */
 export const IDLE_TAB_MS = 30 * 60 * 1000;
 /** A page an agent's click opens starts loading within this time. */
@@ -52,7 +53,8 @@ export function tabUse(before, now, cause, agent = {}) {
     const added = now.trail.slice(before.trail.length);
     if (!added)
         return "untouched";
-    if (cause === "switch" && added === (last === "v" ? "h" : "v"))
+    // Not the other way round: a tab that was showing may have been read, whoever covers it.
+    if (cause === "switch" && last === "h" && added === "v")
         return "untouched";
     // Screenshots of a hidden tab record extra "hidden" entries.
     if ((cause === "action" || cause === "navigation") && last === "h" && /^h+$/.test(added))
@@ -83,8 +85,7 @@ async function load(laneId, id) {
 async function forget(laneId, id) {
     await rm(tabFile(laneId, id), { force: true }).catch(() => { });
 }
-/** `awaitHide`: PortPilot just opened a tab over this one, and Chrome records that a moment later. */
-async function readState(page, awaitHide) {
+async function readState(page) {
     if (!page.webSocketDebuggerUrl)
         throw new Error("tab cannot be inspected");
     const connecting = CdpClient.connect(page.webSocketDebuggerUrl, READ_TIMEOUT_MS);
@@ -94,12 +95,7 @@ async function readState(page, awaitHide) {
             return { ...(await client.evalJsonIsolated(STATE_EXPRESSION, "portpilot-tabs")), doc };
         };
         // A page that is just navigating can't be read for a moment.
-        let state = await read().catch(async () => { await sleep(300); return read(); });
-        for (let i = 0; awaitHide && i < 4 && state.doc === awaitHide.doc && state.trail === awaitHide.trail; i += 1) {
-            await sleep(50);
-            state = await read();
-        }
-        return state;
+        return read().catch(async () => { await sleep(300); return read(); });
     });
     // A page stuck on a dialog or a busy script never answers: this limit covers everything above.
     let timer;
@@ -116,15 +112,15 @@ async function readState(page, awaitHide) {
 /** Compare a tab with its record and store the outcome. Undefined = not (or no longer) an agent's tab. */
 async function refresh(lane, page, tab, cause, touch) {
     try {
-        const now = await readState(page, cause === "switch" && tab.state.trail.at(-1) === "v" ? tab.state : undefined);
+        const now = await readState(page);
         const settling = cause === "none" && tab.mayNavigate;
-        const use = tabUse(tab.state, now, settling ? "navigation" : cause, settling ? { actedAt: tab.lastUsedAt } : touch);
+        const use = tabUse(tab.state, now, settling ? "navigation" : cause, settling ? { actedAt: tab.actedAt } : touch);
         if (use !== "used") {
             const next = {
                 ...tab,
                 state: now,
                 ...(use === "looked" ? { looked: true } : {}),
-                ...(touch ? { lastUsedAt: Date.now(), mayNavigate: touch.mayNavigate } : {}),
+                ...(touch ? { lastUsedAt: Date.now(), actedAt: touch.actedAt, mayNavigate: touch.mayNavigate } : {}),
             };
             await save(lane.id, next);
             return next;
@@ -164,15 +160,6 @@ export async function whileSwitching(lane, fn) {
     finally {
         await check("switch");
     }
-}
-/** The user is being shown this browser: whatever tab they see is theirs to close. */
-export async function markShownToUser(lane) {
-    const found = await trackedPages(lane).catch(() => undefined);
-    await Promise.all((found?.tracked ?? []).map(async ({ page, tab }) => {
-        const now = await refresh(lane, page, tab, "none");
-        if (now?.state.trail.at(-1) === "v")
-            await save(lane.id, { ...now, looked: true });
-    }));
 }
 /** Record a tab PortPilot has just opened for an agent. */
 export async function rememberAgentTab(lane, id) {

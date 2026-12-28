@@ -462,7 +462,7 @@ export function buildMcpServer(): McpServer {
     "release_lane",
     {
       title: "Release lane",
-      description: "Mark a lane as released. Does not kill processes. Set remove=true to delete the entry entirely. On macOS it also closes the tabs you opened with page_newtab, except the one showing and any a person may have looked at or used.",
+      description: "Mark a lane as released. Does not kill processes. Set remove=true to delete the entry entirely. On macOS it also closes tabs you opened with page_newtab that were never the one showing. Most tabs were, so close yours with page_closetab first.",
       inputSchema: {
         laneId: exactLaneId,
         owner: optionalOwner,

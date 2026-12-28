@@ -49,8 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `page_newtab`. Tabs a person opened, clicked or typed in stay open, and so does a
   showing tab whose page changed by a click instead of `page_goto`.
 - macOS: agent tabs left behind are closed when the agent releases its lane, or
-  after 30 idle minutes the next time the lane is used. The tab showing in a
-  window, and any tab a person may have looked at, stays open.
+  after 30 idle minutes the next time the lane is used, but only tabs that were
+  never the one showing in a window. A tab that was showing may have been read,
+  so it stays open until its agent closes it with `page_closetab`.
 
 - Vault logins can list the projects they are used for, so agents can tell
   several accounts on one service apart. New MCP tool `vault_link_project` and

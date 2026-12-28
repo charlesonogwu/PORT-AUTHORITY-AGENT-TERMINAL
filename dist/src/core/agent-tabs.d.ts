@@ -13,7 +13,8 @@ import type { Lane } from "./lane.js";
  *   - a new document, unless page_goto loaded it or an agent's click opened it in
  *     a hidden tab. In a visible tab a person's click looks the same as an
  *     agent's, so that tab is given up;
- *   - the tab being switched to or away from.
+ *   - the tab being switched to or away from. That includes PortPilot covering a
+ *     showing tab with a new one, because a person may have been reading it.
  */
 export declare const IDLE_TAB_MS: number;
 /** One page's state. `doc` is Chrome's loader id, new for every document. `trail` has a letter per visibility change: v(isible) or h(idden). */
@@ -27,6 +28,8 @@ export interface AgentTab {
     id: string;
     openedBy: string;
     lastUsedAt: number;
+    /** When the last action began; a page it opens starts after this. */
+    actedAt?: number;
     state: TabState;
     /** The last action could have started a navigation (click, fill, eval). */
     mayNavigate?: boolean;
@@ -43,8 +46,6 @@ export declare function tabUse(before: TabState, now: TabState, cause: TabCause,
 }): TabUse;
 /** Run something that opens or closes a tab, without its tab switch looking like a person's. */
 export declare function whileSwitching<T>(lane: Lane, fn: () => Promise<T>): Promise<T>;
-/** The user is being shown this browser: whatever tab they see is theirs to close. */
-export declare function markShownToUser(lane: Lane): Promise<void>;
 /** Record a tab PortPilot has just opened for an agent. */
 export declare function rememberAgentTab(lane: Lane, id: string): Promise<void>;
 /** Run one page action, keeping the tab's record (if it has one) up to date. */

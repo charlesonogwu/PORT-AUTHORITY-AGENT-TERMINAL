@@ -5,7 +5,7 @@ import { portpilotHome } from "./paths.js";
 import { checkLane } from "./allocator.js";
 import { isSafeInitialUrl } from "./chrome.js";
 import { BidiClient } from "./bidi.js";
-import { type CloseTabResult, closeAgentTab, closeLeftoverAgentTabs, markShownToUser, rememberAgentTab, whileSwitching, withAgentTab } from "./agent-tabs.js";
+import { type CloseTabResult, closeAgentTab, closeLeftoverAgentTabs, rememberAgentTab, whileSwitching, withAgentTab } from "./agent-tabs.js";
 import { CdpClient, CdpError, type CdpTarget, activateCdpTab, createCdpTab, listCdpPages } from "./cdp.js";
 import { ensureMacWindow, frontmostMacPid, openQuietWindow, openTabBehind, showMacApp } from "./mac-app.js";
 import { clickExpr, evalWrapperExpr, fillExpr, metaExpr, textExpr } from "./pagejs.js";
@@ -374,7 +374,6 @@ export async function showMacBrowser(lane: Lane, tabRef?: string): Promise<boole
     }
   } else {
     if (!(await ensureMacWindow(lane)) && tabRef) await activateCdpTab(port, pickTab(await listCdpPages(port), tabRef).id);
-    await markShownToUser(lane);
   }
   return showMacApp(verdict.observation.pid);
 }

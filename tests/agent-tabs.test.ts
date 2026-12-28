@@ -2,7 +2,7 @@ import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { IDLE_TAB_MS, closeAgentTab, closeLeftoverAgentTabs, markShownToUser, rememberAgentTab, tabUse, whileSwitching, withAgentTab, type TabState } from "../src/core/agent-tabs.js";
+import { IDLE_TAB_MS, closeAgentTab, closeLeftoverAgentTabs, rememberAgentTab, tabUse, whileSwitching, withAgentTab, type TabState } from "../src/core/agent-tabs.js";
 import { listCdpPages } from "../src/core/cdp.js";
 import { nowIso, type Lane } from "../src/core/lane.js";
 import { withTempHome } from "./helpers.js";
@@ -113,14 +113,34 @@ test("page_closetab closes the agent's own tab, but not one a person typed in or
   });
 });
 
-test("PortPilot's own tab switch and page load don't count as a person's", async () => {
+test("a page PortPilot loads, or uncovers by closing a tab, still counts as unused", async () => {
   await withBrowser(async (lane) => {
     await setUp(lane);
-    // Chrome records the switch a moment after the new tab opens.
-    await whileSwitching(lane, async () => { setTimeout(() => change(FRONT, { trail: "vh" }), 80); });
     await withAgentTab(lane, await page(lane, AGENT), "goto", async () => change(AGENT, { doc: "50", trail: "h" }), () => "50");
-    assert.equal(await closeLeftoverAgentTabs(lane, { finished: true }), 2);
-    assert.deepEqual([...tabs.keys()], [PERSON]);
+    await whileSwitching(lane, async () => change(AGENT, { trail: "hv" }));
+    assert.equal(await closeLeftoverAgentTabs(lane, { finished: true }), 0, "now it is the one showing");
+    assert.deepEqual(await closeAgentTab(lane, await page(lane, AGENT)), { closed: true });
+  });
+});
+
+test("a tab that was showing may have been read, so it stays after a new tab covers it", async () => {
+  await withBrowser(async (lane) => {
+    await setUp(lane);
+    await whileSwitching(lane, async () => { setTimeout(() => change(FRONT, { trail: "vh" }), 80); });
+    await new Promise((resolve) => setTimeout(resolve, 120)); // Chrome records the switch a moment later
+    assert.equal(await closeLeftoverAgentTabs(lane, { finished: true, ...later() }), 1);
+    assert.deepEqual([...tabs.keys()], [PERSON, FRONT]);
+    assert.deepEqual(await closeAgentTab(lane, await page(lane, FRONT)), { closed: true }, "its agent can still close it");
+  });
+});
+
+test("a page an agent's click opens slowly in a hidden tab stays the agent's", async () => {
+  await withBrowser(async (lane) => {
+    await setUp(lane);
+    let clickedAt = 0;
+    await withAgentTab(lane, await page(lane, AGENT), "act", async () => { clickedAt = Date.now(); });
+    change(AGENT, { doc: "60", startedAt: clickedAt, trail: "h" });
+    assert.deepEqual(await closeAgentTab(lane, await page(lane, AGENT)), { closed: true });
   });
 });
 
@@ -131,16 +151,6 @@ test("a covered tab Chrome still calls visible stays open", async () => {
     await rememberAgentTab(lane, FRONT);
     await rememberAgentTab(lane, AGENT);
     assert.equal(await closeLeftoverAgentTabs(lane, { finished: true }), 0);
-  });
-});
-
-test("a tab shown to the user on purpose is not cleaned up", async () => {
-  await withBrowser(async (lane) => {
-    await setUp(lane);
-    await markShownToUser(lane);
-    await whileSwitching(lane, async () => change(FRONT, { trail: "vh" }));
-    assert.equal(await closeLeftoverAgentTabs(lane, { finished: true }), 1);
-    assert.ok(tabs.has(FRONT));
   });
 });
 

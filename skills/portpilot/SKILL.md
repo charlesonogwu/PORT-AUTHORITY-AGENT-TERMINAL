@@ -50,4 +50,4 @@ If the site texts or emails a sign-in code, get to the page that asks for it, th
 
 ## Finish
 
-On macOS, `release_lane` also closes tabs you left behind that nobody else looked at or used. Otherwise `release_lane` only clears bookkeeping; it never closes the browser, and after it PortPilot can no longer find that browser to close it. To close a browser, call `close_browser` with its `laneId` first, and only when the user asked or when it is a temporary browser you created for this task. Leave saved-login browsers the user expects to revisit open.
+On macOS, `release_lane` also closes tabs you left behind that were never the one showing. Most tabs were, so close yours with `page_closetab` first. Otherwise `release_lane` only clears bookkeeping; it never closes the browser, and after it PortPilot can no longer find that browser to close it. To close a browser, call `close_browser` with its `laneId` first, and only when the user asked or when it is a temporary browser you created for this task. Leave saved-login browsers the user expects to revisit open.
