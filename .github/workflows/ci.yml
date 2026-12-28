@@ -75,6 +75,12 @@ jobs:
       - name: Build server (tsc only)
         run: npm run build:server
 
+      # Chrome on a fresh runner has never been opened, so macOS holds it behind the
+      # "downloaded from the Internet" question, which nobody there can answer.
+      - name: Let Chrome start without asking
+        if: runner.os == 'macOS'
+        run: sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app"
+
       - name: Unit + integration tests
         run: node --test --test-reporter=spec dist/tests/*.test.js
         shell: bash
