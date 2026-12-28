@@ -191,7 +191,7 @@ export function buildMcpServer() {
             owner: optionalOwner,
             cwd: optionalCwd,
             sessionId: z.string().optional(),
-            tab: z.string().optional().describe("Tab to show: an id, index or url/title substring from page_tabs. Omit for the one already showing. Ignored for Firefox."),
+            tab: z.string().optional().describe("Tab to show: an id, index or url/title substring from page_tabs. Omit for the one already showing."),
         },
     }, async (args) => {
         const selected = await resolveToolLane(args);
@@ -459,7 +459,7 @@ export function buildMcpServer() {
         }
         if (result.verdict.kind === "safe-attach") {
             const attached = await launchPersistentBrowser(lane, {});
-            return jsonResult({ ok: true, attached: true, lane, pid: attached.pid, message: "Chrome already running with the matching profile; attach instead of launching." });
+            return jsonResult({ ok: true, attached: true, lane, pid: attached.pid, ...(attached.openedWindow ? { reopenedWindow: true } : {}), message: "Chrome already running with the matching profile; attach instead of launching." });
         }
         const cfg = await loadConfig();
         const mode = resolveChromeMode(args.mode, cfg.chromeMode);
@@ -518,7 +518,7 @@ export function buildMcpServer() {
         }
         if (result.verdict.kind === "safe-attach") {
             const attached = await launchPersistentBrowser(lane, {});
-            return jsonResult({ ok: true, attached: true, browser, lane, pid: attached.pid, message: `${label} already running with the matching profile; attach instead of launching.` });
+            return jsonResult({ ok: true, attached: true, browser, lane, pid: attached.pid, ...(attached.openedWindow ? { reopenedWindow: true } : {}), message: `${label} already running with the matching profile; attach instead of launching.` });
         }
         const cfg = await loadConfig();
         const mode = resolveChromeMode(args.mode, cfg.chromeMode);

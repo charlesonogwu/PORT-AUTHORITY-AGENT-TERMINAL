@@ -289,8 +289,20 @@ export async function showMacBrowser(lane, tabRef) {
     if (verdict.kind !== "safe-attach" || !verdict.observation.pid) {
         throw new PageControlError(`lane ${lane.id} has no browser of its own running (${verdict.kind}). Open it first.`);
     }
-    if (laneBrowser(lane) !== "firefox") {
-        const port = lane.chromeDebugPort;
+    const port = lane.chromeDebugPort;
+    if (laneBrowser(lane) === "firefox") {
+        if (tabRef) {
+            const client = await BidiClient.connect(port);
+            const page = new BidiPageController(client, lane);
+            try {
+                await client.activateContext(pickTab(await page.tabs(), tabRef).id);
+            }
+            finally {
+                await page.close();
+            }
+        }
+    }
+    else {
         if (!(await ensureMacWindow(lane)) && tabRef)
             await activateCdpTab(port, pickTab(await listCdpPages(port), tabRef).id);
     }

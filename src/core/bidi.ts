@@ -136,6 +136,11 @@ export class BidiClient {
     return context;
   }
 
+  /** Make a tab the selected one. Raises Firefox's window too. */
+  async activateContext(contextId: string): Promise<void> {
+    await this.send("browsingContext.activate", { context: contextId });
+  }
+
   /** Navigate a context and wait for the load to complete. */
   async navigate(contextId: string, url: string): Promise<{ url: string }> {
     const result = await this.send("browsingContext.navigate", { context: contextId, url, wait: "complete" });

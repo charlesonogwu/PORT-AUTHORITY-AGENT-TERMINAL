@@ -128,6 +128,18 @@ test("an agent's browser never comes to the front on macOS", { skip: chrome ? fa
       await during("close_browser", () => call("close_browser", { laneId }));
     }
     if (existsSync("/Applications/Firefox.app")) {
+      // Headless, so choosing the tab can be checked without taking the user's screen.
+      const hidden = await during("open headless firefox", () => call("open", { owner: "claude", cwd: home, sessionId: "ffh", browser: "firefox", mode: "headless", url: html("one") }));
+      const hiddenLane = hidden.lane?.id as string;
+      cleanups.push(() => call("close_browser", { laneId: hiddenLane }).catch(() => {}));
+      assert.equal(hidden.ok, true, JSON.stringify(hidden));
+      await call("page_newtab", { laneId: hiddenLane, url: html("two") });
+      const visible = async (tab: string) => (await call("page_eval", { laneId: hiddenLane, tab, expression: "document.visibilityState" })).value;
+      assert.equal(await visible("two"), "hidden", "a new tab opens behind the current one");
+      const shown = await during("show headless firefox", () => call("show_browser", { laneId: hiddenLane, tab: "two" }));
+      assert.equal(shown.shown, false, "a headless browser has nothing to bring to the front");
+      assert.deepEqual([await visible("0"), await visible("two")], ["hidden", "visible"], "the asked tab is the selected one");
+      await call("close_browser", { laneId: hiddenLane });
       const opened = await during("open firefox", () => call("open", { owner: "claude", cwd: home, sessionId: "ff", browser: "firefox", mode: "visible", url: html("one") }));
       const laneId = opened.lane?.id as string;
       cleanups.push(() => call("close_browser", { laneId }).catch(() => {}));
@@ -136,6 +148,8 @@ test("an agent's browser never comes to the front on macOS", { skip: chrome ? fa
       const added = await during("firefox page_newtab", () => call("page_newtab", { laneId, url: html("two") }));
       assert.equal(added.tab?.title, "two", JSON.stringify(added));
       await during("firefox page_screenshot", () => call("page_screenshot", { laneId, tab: "two" }));
+      const drawn = await during("firefox page_eval", () => call("page_eval", { laneId, tab: "two", expression: "Promise.race([new Promise(r => requestAnimationFrame(() => r('drawn'))), new Promise(r => setTimeout(() => r('paused'), 2000))])" }));
+      t.diagnostic(`animation in a new Firefox tab: ${drawn.value}`);
       await during("close firefox", () => call("close_browser", { laneId }));
     }
   } finally {

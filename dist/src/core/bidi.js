@@ -120,6 +120,10 @@ export class BidiClient {
             throw new BidiError("browsingContext.create returned no context id");
         return context;
     }
+    /** Make a tab the selected one. Raises Firefox's window too. */
+    async activateContext(contextId) {
+        await this.send("browsingContext.activate", { context: contextId });
+    }
     /** Navigate a context and wait for the load to complete. */
     async navigate(contextId, url) {
         const result = await this.send("browsingContext.navigate", { context: contextId, url, wait: "complete" });

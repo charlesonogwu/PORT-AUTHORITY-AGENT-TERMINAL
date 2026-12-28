@@ -25,8 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   PortPilot now starts it without one and opens the window in the background;
   Firefox starts in the background too. `mode="background"` put a window in the
   top left corner on macOS; it is now a normal window behind the user's.
-- macOS: `open` opens a new window when the session's browser is running without
-  one. Closing the last window on a Mac doesn't quit the browser, so `open` used
+- macOS: `open` opens a new window when the session's Chrome or Edge is running
+  without one. Closing the last window on a Mac doesn't quit the browser, so `open` used
   to report success with nothing on screen.
 - macOS: the new `show_browser` tool (`portpilot page show`) brings a browser
   to the front on purpose, for when the user has to sign in or approve something.

@@ -26,6 +26,8 @@ export declare class BidiClient {
     }>>;
     /** Open a NEW top-level context (tab) and return its id. */
     createContext(): Promise<string>;
+    /** Make a tab the selected one. Raises Firefox's window too. */
+    activateContext(contextId: string): Promise<void>;
     /** Navigate a context and wait for the load to complete. */
     navigate(contextId: string, url: string): Promise<{
         url: string;
