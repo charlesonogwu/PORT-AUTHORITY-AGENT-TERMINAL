@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { posix } from "node:path";
 import { isWindows } from "./paths.js";
 import { normalizeCwd } from "./lane.js";
+import { macAppBundle, startMacAppQuietly } from "./mac-app.js";
 import { observationsForPort } from "./scanner.js";
 export function isChromeProcess(o) {
     const cmd = (o.command ?? "").toLowerCase();
@@ -145,7 +146,11 @@ export function resolveChromeMode(perCall, configMode, envMode = process.env.POR
         DEFAULT_CHROME_MODE);
 }
 /** The extra Chrome flags implied by a launch mode. */
-export function modeLaunchArgs(mode) {
+export function modeLaunchArgs(mode, platform = process.platform) {
+    if (platform === "darwin" && mode !== "headless") {
+        // Pages must keep running while their window is covered or in another Space.
+        return ["--disable-backgrounding-occluded-windows"];
+    }
     switch (mode) {
         case "headless":
             return ["--headless=new"];
@@ -321,7 +326,7 @@ export function buildLaunchPlan(lane, opts = {}) {
         ...HARDENING_ARGS,
         // Mode flags (off-screen for background, --headless=new for headless,
         // nothing for visible) go before any caller extraArgs and the URL.
-        ...modeLaunchArgs(mode),
+        ...modeLaunchArgs(mode, opts.platform),
     ];
     if (opts.extraArgs)
         args.push(...opts.extraArgs);
@@ -336,6 +341,14 @@ export function buildLaunchPlan(lane, opts = {}) {
         args.push(opts.initialUrl);
     }
     return { binary, args, profileDir: lane.chromeProfileDir, port: lane.chromeDebugPort };
+}
+/** The macOS start that doesn't take the focus: through the app bundle, with no window yet. */
+export function quietMacPlan(plan, opts) {
+    const bundle = macAppBundle(plan.binary);
+    if ((opts.platform ?? process.platform) !== "darwin" || opts.mode === "headless" || !bundle)
+        return undefined;
+    const args = opts.initialUrl ? plan.args.slice(0, -1) : plan.args;
+    return { bundle, args: [...args, "--no-startup-window"], windowUrl: opts.initialUrl || "chrome://newtab/" };
 }
 /**
  * Launch Chrome for the lane. Caller must ensure `evaluateChromeAttach`
@@ -352,8 +365,13 @@ export async function launchChromeForLane(lane, opts = {}) {
     const mode = opts.mode ?? DEFAULT_CHROME_MODE;
     const plan = buildLaunchPlan(lane, opts);
     await mkdir(plan.profileDir, { recursive: true });
+    const quiet = quietMacPlan(plan, opts);
     if (opts.dryRun) {
-        return { binary: plan.binary, args: plan.args, spawned: false, mode };
+        return { binary: plan.binary, args: quiet?.args ?? plan.args, spawned: false, mode, ...(quiet ? { windowUrl: quiet.windowUrl } : {}) };
+    }
+    if (quiet) {
+        await startMacAppQuietly(quiet.bundle, quiet.args);
+        return { binary: plan.binary, args: quiet.args, spawned: true, mode, windowUrl: quiet.windowUrl };
     }
     const detached = opts.detached !== false;
     const child = spawn(plan.binary, plan.args, {

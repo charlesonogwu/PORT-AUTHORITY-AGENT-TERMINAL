@@ -55,12 +55,14 @@ export declare function evaluateChromeAttach(lane: Lane, observations: PortObser
  *   - "visible"    — normal headed Chrome on the active desktop (default;
  *                    unchanged historical behaviour). Use for tasks that need
  *                    a human (login, captcha).
+ *                    On macOS it opens behind the user's windows; see mac-app.ts.
  *   - "background" — a REAL headed Chrome that renders fully off-screen and
  *                    never appears on the visible desktop. Cookies, extensions
  *                    and anti-bot fingerprint stay identical to a normal
  *                    browser (unlike headless, which many sites block), but no
  *                    window disturbs the user. Ideal for non-interactive CDP
- *                    automation.
+ *                    automation. macOS moves off-screen windows back on screen,
+ *                    so there it is a normal window behind the user's.
  *   - "headless"   — `--headless=new`; no window at all. Lowest footprint, but
  *                    many sites (eBay, etc.) detect and block headless Chrome.
  */
@@ -122,13 +124,15 @@ export declare function normalizeChromeMode(value: unknown): ChromeLaunchMode | 
  */
 export declare function resolveChromeMode(perCall?: unknown, configMode?: unknown, envMode?: string | undefined): ChromeLaunchMode;
 /** The extra Chrome flags implied by a launch mode. */
-export declare function modeLaunchArgs(mode: ChromeLaunchMode): string[];
+export declare function modeLaunchArgs(mode: ChromeLaunchMode, platform?: NodeJS.Platform): string[];
 export interface LaunchChromeOptions {
     detached?: boolean;
     extraArgs?: string[];
     binaryPath?: string;
     /** When true, skip launching and just return the resolved command + args. */
     dryRun?: boolean;
+    /** Defaults to this computer's; tests pass one. */
+    platform?: NodeJS.Platform;
     /**
      * Launch visibility. Defaults to "visible". See ChromeLaunchMode. The mode's
      * flags are injected ahead of `extraArgs` (and always before `initialUrl`).
@@ -204,7 +208,15 @@ export interface LaunchResult {
     spawned: boolean;
     /** The visibility mode the lane was launched with. */
     mode: ChromeLaunchMode;
+    /** Set when the browser was started without a window: open one on this URL (openQuietWindow) once its port answers. */
+    windowUrl?: string;
 }
+/** The macOS start that doesn't take the focus: through the app bundle, with no window yet. */
+export declare function quietMacPlan(plan: LaunchPlan, opts: LaunchChromeOptions): {
+    bundle: string;
+    args: string[];
+    windowUrl: string;
+} | undefined;
 /**
  * Launch Chrome for the lane. Caller must ensure `evaluateChromeAttach`
  * returned `safe-free` first. We do not enforce that here because callers may

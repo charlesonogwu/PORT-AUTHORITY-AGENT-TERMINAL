@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { macAppBundle, startMacAppQuietly } from "./mac-app.js";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -214,6 +215,11 @@ export async function launchFirefoxForLane(lane: Lane, opts: LaunchFirefoxOption
   await mkdir(plan.profileDir, { recursive: true });
   if (opts.dryRun) {
     return { binary: plan.binary, args: plan.args, spawned: false, mode };
+  }
+  const bundle = process.platform === "darwin" && mode !== "headless" ? macAppBundle(plan.binary) : undefined;
+  if (bundle) {
+    await startMacAppQuietly(bundle, plan.args);
+    return { binary: plan.binary, args: plan.args, spawned: true, mode };
   }
   const detached = opts.detached !== false;
   const child = spawn(plan.binary, plan.args, {

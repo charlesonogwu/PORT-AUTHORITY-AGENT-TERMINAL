@@ -63,6 +63,13 @@ export async function createCdpTab(port, timeoutMs = 5_000) {
         out.webSocketDebuggerUrl = t.webSocketDebuggerUrl;
     return out;
 }
+/** Make a tab the one showing in its window. */
+export async function activateCdpTab(port, id, timeoutMs = 5_000) {
+    const res = await fetch(`http://127.0.0.1:${port}/json/activate/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(timeoutMs) })
+        .catch(() => { throw new CdpError(`could not reach CDP on http://127.0.0.1:${port} to switch tabs`); });
+    if (!res.ok)
+        throw new CdpError(`CDP /json/activate failed: HTTP ${res.status}`);
+}
 export class CdpClient {
     ws;
     nextId = 1;

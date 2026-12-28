@@ -6,9 +6,9 @@ import { adoptProfileLane, allocateLane, checkLane, findFreePort } from "../core
 import { isStale, laneBrowser, normalizeCwd } from "../core/lane.js";
 import { AmbiguousLaneError, DEFAULT_PRUNE_AGE_MS, filterLanes, listLanes, markStaleLanes, pruneReleasedLanes, rememberLaneProfile, removeLane, resolveLaneSelector, setLaneStatus, touchLane } from "../core/registry.js";
 import { scanPorts, hasSonar } from "../core/scanner.js";
-import { evaluateChromeAttach, launchChromeForLane, resolveChromeMode } from "../core/chrome.js";
+import { evaluateChromeAttach, isSafeInitialUrl, launchChromeForLane, resolveChromeMode } from "../core/chrome.js";
 import { assertModeSupported, browserLabel, launchBrowserForLane, normalizeBrowserKind } from "../core/browsers.js";
-import { openPageController } from "../core/pagecontrol.js";
+import { openPageController, showMacBrowser } from "../core/pagecontrol.js";
 import { portpilotHome, profilesDir, registryPath } from "../core/paths.js";
 import { deleteProfileDir, forgetProfile, listProfiles, selectPruneCandidates } from "../core/profiles.js";
 import { configForMachine, configPath, loadConfig, saveConfig, recommendForMachine } from "../core/config.js";
@@ -453,9 +453,14 @@ async function cmdOpen(ctx) {
         fail(ctx, `unsafe to launch ${label} on lane ${lane.id}: ${result.verdict.kind}. Run portpilot doctor for details.`, 3);
     }
     if (result.verdict.kind === "safe-attach") {
-        const attached = await launchPersistentBrowser(lane, {});
+        const url = flagString(ctx.args, "url");
+        if (url && !isSafeInitialUrl(url))
+            fail(ctx, `refusing to open "${url}"`);
+        const attached = await launchPersistentBrowser(lane, url ? { initialUrl: url } : {});
         if (ctx.json)
-            emit(ctx, { ok: true, alreadyRunning: true, browser, lane, pid: attached.pid });
+            emit(ctx, { ok: true, alreadyRunning: true, browser, lane, pid: attached.pid, ...(attached.openedWindow ? { reopenedWindow: true } : {}) });
+        else if (attached.openedWindow)
+            ctx.stdout.write(`${label} was running on port ${lane.chromeDebugPort} without a window. Opened a new one.\n`);
         else
             ctx.stdout.write(`${label} already running on port ${lane.chromeDebugPort} with the matching profile. Reusing it.\n`);
         return;
@@ -504,12 +509,20 @@ async function cmdOpen(ctx) {
  */
 async function cmdPage(ctx) {
     const sub = ctx.args.positional[0];
-    const subs = ["tabs", "newtab", "goto", "eval", "text", "click", "fill", "screenshot"];
+    const subs = ["tabs", "show", "newtab", "goto", "eval", "text", "click", "fill", "screenshot"];
     if (!sub || !subs.includes(sub)) {
         fail(ctx, `usage: portpilot page <${subs.join("|")}> --owner <n> --cwd <p> [--session <id>] [--tab <id>] ...`);
     }
     const tab = flagString(ctx.args, "tab");
     const lane = await selectedLane(ctx);
+    if (sub === "show") {
+        const shown = await showMacBrowser(lane, tab).catch((err) => fail(ctx, err.message, 3));
+        if (ctx.json)
+            emit(ctx, { ok: shown, shown });
+        else
+            ctx.stdout.write(shown ? "Brought the browser to the front.\n" : "macOS did not bring the browser to the front.\n");
+        return;
+    }
     let page;
     try {
         page = await openPageController(lane);

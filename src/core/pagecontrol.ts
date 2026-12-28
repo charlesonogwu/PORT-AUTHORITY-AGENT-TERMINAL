@@ -5,7 +5,8 @@ import { portpilotHome } from "./paths.js";
 import { checkLane } from "./allocator.js";
 import { isSafeInitialUrl } from "./chrome.js";
 import { BidiClient } from "./bidi.js";
-import { CdpClient, CdpError, createCdpTab, listCdpPages } from "./cdp.js";
+import { CdpClient, CdpError, activateCdpTab, createCdpTab, listCdpPages } from "./cdp.js";
+import { ensureMacWindow, frontmostMacPid, openQuietWindow, openTabBehind, showMacApp } from "./mac-app.js";
 import { clickExpr, evalWrapperExpr, fillExpr, metaExpr, textExpr } from "./pagejs.js";
 
 /**
@@ -207,6 +208,8 @@ class CdpPageController implements PageController {
     private port: number,
     private lane: Lane,
     browser: BrowserKind,
+    /** Pid of the browser verified on the port. */
+    private pid: number | undefined,
   ) {
     this.browser = browser;
   }
@@ -240,12 +243,22 @@ class CdpPageController implements PageController {
   }
 
   async newTab(url?: string): Promise<PageTab> {
-    const target = await createCdpTab(this.port);
+    const target = await this.openTab();
     if (url) {
       const meta = await this.navigate(url, target.id);
       return { id: target.id, url: meta.url, title: meta.title };
     }
     return { id: target.id, url: target.url };
+  }
+
+  /** On macOS, never take the user's screen: not with a new window, nor by switching tabs in a browser they are using. */
+  private async openTab(): Promise<{ id: string; url: string }> {
+    if (process.platform === "darwin") {
+      if ((await listCdpPages(this.port)).length === 0) return { id: await openQuietWindow(this.port, "about:blank"), url: "about:blank" };
+      const front = await frontmostMacPid();
+      if (front === undefined || front === this.pid) return { id: await openTabBehind(this.port), url: "about:blank" };
+    }
+    return createCdpTab(this.port);
   }
 
   async navigate(url: string, tabId?: string): Promise<{ url: string; title: string }> {
@@ -322,9 +335,33 @@ export async function openPageController(lane: Lane): Promise<PageController> {
     return new BidiPageController(client, lane);
   }
   try {
-    return new CdpPageController(port, lane, browser);
+    return new CdpPageController(port, lane, browser, check.verdict.observation.pid);
   } catch (err) {
     if (err instanceof CdpError) throw new PageControlError(err.message);
     throw err;
   }
+}
+
+/** Bring a lane's browser to the front on macOS, because the user has to do something in it. */
+export async function showMacBrowser(lane: Lane, tabRef?: string): Promise<boolean> {
+  if (process.platform !== "darwin") throw new PageControlError("showing a browser on purpose is only needed on macOS; here its window is already on the desktop");
+  const { verdict } = await checkLane(lane);
+  if (verdict.kind !== "safe-attach" || !verdict.observation.pid) {
+    throw new PageControlError(`lane ${lane.id} has no browser of its own running (${verdict.kind}). Open it first.`);
+  }
+  const port = lane.chromeDebugPort!;
+  if (laneBrowser(lane) === "firefox") {
+    if (tabRef) {
+      const client = await BidiClient.connect(port);
+      const page = new BidiPageController(client, lane);
+      try {
+        await client.activateContext(pickTab(await page.tabs(), tabRef).id);
+      } finally {
+        await page.close();
+      }
+    }
+  } else {
+    if (!(await ensureMacWindow(lane)) && tabRef) await activateCdpTab(port, pickTab(await listCdpPages(port), tabRef).id);
+  }
+  return showMacApp(verdict.observation.pid);
 }

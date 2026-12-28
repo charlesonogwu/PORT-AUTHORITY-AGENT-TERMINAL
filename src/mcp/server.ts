@@ -4,13 +4,13 @@ import { z } from "zod";
 import { adoptProfileLane, allocateLane, checkLane, findFreePort } from "../core/allocator.js";
 import { AmbiguousLaneError, filterLanes, listLanes, markStaleLanes, rememberLaneProfile, removeLane, resolveLaneSelector, setLaneStatus, touchLane, updateRegistry } from "../core/registry.js";
 import { hasSonar, scanPorts } from "../core/scanner.js";
-import { evaluateChromeAttach, launchChromeForLane, resolveChromeMode } from "../core/chrome.js";
+import { evaluateChromeAttach, isSafeInitialUrl, launchChromeForLane, resolveChromeMode } from "../core/chrome.js";
 import { assertModeSupported, browserLabel, describePortHolder, launchBrowserForLane, normalizeBrowserKind } from "../core/browsers.js";
 import type { ChromeAttachVerdict } from "../core/chrome.js";
 import { loadConfig } from "../core/config.js";
 import { portpilotHome, profilesDir } from "../core/paths.js";
 import { BrowserKind, Lane, isStale, laneBrowser, normalizeCwd, nowIso } from "../core/lane.js";
-import { PageControlError, PageController, openPageController } from "../core/pagecontrol.js";
+import { PageControlError, PageController, openPageController, showMacBrowser } from "../core/pagecontrol.js";
 import { createSupervisorClient } from "../supervisor/client.js";
 import { launchPersistentBrowser } from "../supervisor/routing.js";
 import { rememberSavedLogin, findSavedLogins } from "../core/saved-logins.js";
@@ -81,6 +81,8 @@ export function buildMcpServer(): McpServer {
         "and never steals focus — best for non-interactive CDP automation that only reads/clicks. " +
         "mode='headless' opens no window at all (lower footprint, but many sites like eBay block it). " +
         "mode='visible' (default) shows the window for manual steps (login, captcha). " +
+        "ON macOS every window opens behind the user's and never takes the screen or keyboard: call show_browser when the user has to do " +
+        "something in it. mode='background' there is a normal window behind theirs, not an off-screen one. " +
         "BACKGROUND CONTRACT: when a lane is in background mode, your CDP client must NOT call " +
         "Page.bringToFront() and must NOT call Browser.setWindowBounds with on-screen coordinates — both " +
         "re-raise the window onto the user's desktop and defeat the off-screen placement.",
@@ -153,14 +155,18 @@ export function buildMcpServer(): McpServer {
       }
       // Already running our browser with the matching profile?
       if (result.verdict.kind === "safe-attach") {
-        const attached = await launchPersistentBrowser(lane, {});
+        if (args.url && !isSafeInitialUrl(args.url)) return jsonResult({ ok: false, error: `refusing to open "${args.url}"`, lane });
+        const attached = await launchPersistentBrowser(lane, args.url ? { initialUrl: args.url } : {});
         return jsonResult({
           ok: true,
           alreadyRunning: true,
           browser,
+          ...(attached.openedWindow ? { reopenedWindow: true, navigatedTo: args.url ?? null } : {}),
           lane: { ...lane, browserPid: attached.pid, browserState: "active" },
           dashboard: "PortPilot dashboard app (native; the user opens it from their desktop or with: paat dashboard)",
-          message: `${label} was already running with this lane's profile. Reusing it.`,
+          message: attached.openedWindow
+            ? `${label} was running with this lane's profile but had no window. Opened a new one.`
+            : `${label} was already running with this lane's profile. Reusing it.`,
         });
       }
       // Resolve launch mode: explicit `mode` wins, else the legacy `headless`
@@ -192,6 +198,34 @@ export function buildMcpServer(): McpServer {
           ? { note: "Firefox lane: debug port serves WebDriver BiDi (ws://127.0.0.1:" + lane.chromeDebugPort + "/session), not Chrome CDP. Drive it with the page_* tools (page_goto/page_text/page_eval/page_click/page_fill/page_screenshot) — they speak BiDi for you." }
           : {}),
       });
+    },
+  );
+
+  server.registerTool(
+    "show_browser",
+    {
+      title: "Bring a lane's browser to the front (macOS)",
+      description:
+        "Put one lane's browser in front of the user, on purpose. On macOS PortPilot browsers open and work behind the user's windows. " +
+        "Call this ONLY when the user must do something in the browser themselves (sign in, solve a captcha, approve) or asked to see it: " +
+        "it takes over their screen and keyboard, even from a full-screen app. Never call it just to work on a page.",
+      inputSchema: {
+        laneId: exactLaneId,
+        owner: optionalOwner,
+        cwd: optionalCwd,
+        sessionId: z.string().optional(),
+        tab: z.string().optional().describe("Tab to show: an id, index or url/title substring from page_tabs. Omit for the one already showing."),
+      },
+    },
+    async (args) => {
+      const selected = await resolveToolLane(args);
+      if (!selected.lane) return jsonResult({ ok: false, error: selected.error });
+      try {
+        const shown = await showMacBrowser(selected.lane, args.tab);
+        return jsonResult({ ok: shown, shown, ...(shown ? {} : { error: "macOS did not bring the browser to the front; it may be headless, or ask the user to click its Dock icon" }) });
+      } catch (error) {
+        return jsonResult({ ok: false, error: error instanceof Error ? error.message : String(error) });
+      }
     },
   );
 
@@ -503,7 +537,7 @@ export function buildMcpServer(): McpServer {
       }
       if (result.verdict.kind === "safe-attach") {
         const attached = await launchPersistentBrowser(lane, {});
-        return jsonResult({ ok: true, attached: true, lane, pid: attached.pid, message: "Chrome already running with the matching profile; attach instead of launching." });
+        return jsonResult({ ok: true, attached: true, lane, pid: attached.pid, ...(attached.openedWindow ? { reopenedWindow: true } : {}), message: "Chrome already running with the matching profile; attach instead of launching." });
       }
       const cfg = await loadConfig();
       const mode = resolveChromeMode(args.mode, cfg.chromeMode);
@@ -567,7 +601,7 @@ export function buildMcpServer(): McpServer {
       }
       if (result.verdict.kind === "safe-attach") {
         const attached = await launchPersistentBrowser(lane, {});
-        return jsonResult({ ok: true, attached: true, browser, lane, pid: attached.pid, message: `${label} already running with the matching profile; attach instead of launching.` });
+        return jsonResult({ ok: true, attached: true, browser, lane, pid: attached.pid, ...(attached.openedWindow ? { reopenedWindow: true } : {}), message: `${label} already running with the matching profile; attach instead of launching.` });
       }
       const cfg = await loadConfig();
       const mode = resolveChromeMode(args.mode, cfg.chromeMode);

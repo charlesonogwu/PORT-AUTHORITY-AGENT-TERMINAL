@@ -102,7 +102,7 @@ test("buildEdgeLaunchPlan: edge binary + Chrome-style args (--user-data-dir, CDP
 });
 
 test("buildEdgeLaunchPlan: background mode injects the off-screen window args", () => {
-  const plan = buildEdgeLaunchPlan(laneWith(), { mode: "background", binaryPath: "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" });
+  const plan = buildEdgeLaunchPlan(laneWith(), { mode: "background", platform: "win32", binaryPath: "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" });
   for (const a of OFFSCREEN_WINDOW_ARGS) assert.ok(plan.args.includes(a), `missing ${a}`);
 });
 
