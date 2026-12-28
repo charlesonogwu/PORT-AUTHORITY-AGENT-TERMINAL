@@ -75,11 +75,14 @@ jobs:
       - name: Build server (tsc only)
         run: npm run build:server
 
-      # Chrome on a fresh runner has never been opened, so macOS holds it behind the
-      # "downloaded from the Internet" question, which nobody there can answer.
-      - name: Let Chrome start without asking
+      # The browsers on a fresh runner have never been opened, so macOS holds them behind
+      # the "downloaded from the Internet" question, which nobody there can answer.
+      - name: Let the browsers start without asking
         if: runner.os == 'macOS'
-        run: sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app"
+        run: |
+          for app in "Google Chrome" Firefox; do
+            if [ -d "/Applications/$app.app" ]; then sudo xattr -dr com.apple.quarantine "/Applications/$app.app"; fi
+          done
 
       - name: Unit + integration tests
         run: node --test --test-reporter=spec dist/tests/*.test.js
